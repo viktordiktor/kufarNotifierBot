@@ -1,0 +1,68 @@
+spring:
+  application:
+    name: kufarNotifierBot
+  datasource:
+    # По умолчанию — файловая H2. Для Postgres задайте SPRING_DATASOURCE_URL.
+    url: ${SPRING_DATASOURCE_URL:jdbc:h2:file:./data/kufar}
+    username: ${SPRING_DATASOURCE_USERNAME:sa}
+    password: ${SPRING_DATASOURCE_PASSWORD:}
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  jackson:
+    default-property-inclusion: non_null
+
+server:
+  port: ${PORT:8080}
+
+logging:
+  level:
+    com.nikanenka: INFO
+
+kufar:
+  telegram:
+    # Токен от @BotFather. Обязателен для работы бота.
+    token: ${TELEGRAM_BOT_TOKEN:}
+    # Telegram chat id админа: сюда приходят алерты о блокировках/сбоях.
+    admin-chat-id: ${TELEGRAM_ADMIN_CHAT_ID:}
+  poll:
+    # Как часто планировщик проверяет, какие подписки пора опросить.
+    tick-ms: 15000
+    # Интервал опроса по умолчанию для новой подписки (секунды).
+    default-interval-seconds: ${KUFAR_POLL_INTERVAL:240}
+    # Сколько объявлений запрашивать за один опрос.
+    page-size: 50
+    # При создании подписки пометить текущие объявления прочитанными (без спама).
+    baseline-on-create: true
+    # Максимум подписок, обрабатываемых за один тик.
+    max-per-tick: 5
+  antidetect:
+    # Показывать себя реальным браузером: полный набор заголовков + согласованный профиль.
+    enabled: true
+    # Прогрев сессии: зайти на сайт перед запросами к API (получить куки).
+    warmup-enabled: false
+    # Минимальная пауза между любыми запросами к kufar (мс) + случайный джиттер.
+    min-request-interval-ms: 1800
+    jitter-ms: 1200
+    max-retries: 3
+    # Сколько секунд «молчать» после 403/429 (дальше растёт экспоненциально).
+    base-cooldown-seconds: 600
+    # Ротация браузерного профиля каждые N запросов.
+    rotate-every-requests: 6
+    # HTTP/2 (h2) как у браузеров. Выключить, если прокси не умеет h2.
+    http2: true
+    proxy:
+      enabled: ${KUFAR_PROXY_ENABLED:false}
+      # Список прокси: http://user:pass@host:port или socks5://host:port (через запятую)
+      list: ${KUFAR_PROXY_LIST:}
+      # Разрешать прямой выход, если все прокси мертвы.
+      allow-direct: true
+      # Как часто проверять живость прокси (секунды).
+      health-check-seconds: 900
+  storage:
+    data-dir: ${KUFAR_DATA_DIR:./data}

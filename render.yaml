@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: kufar-notifier-bot
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_ADMIN_CHAT_ID
+        sync: false
+      - key: KUFAR_POLL_INTERVAL
+        value: "240"
+      - key: KUFAR_DATA_DIR
+        value: "/app/data"
