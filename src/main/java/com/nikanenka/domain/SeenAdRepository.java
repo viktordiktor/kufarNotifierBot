@@ -27,4 +27,13 @@ public interface SeenAdRepository extends JpaRepository<SeenAd, Long> {
     @Transactional
     @Query("delete from SeenAd s where s.subscriptionId = :subscriptionId")
     int deleteBySubscription(@Param("subscriptionId") Long subscriptionId);
+
+    /** Отметки, оставшиеся от уже удалённых подписок. */
+    @Modifying
+    @Transactional
+    @Query(value = "delete from seen_ads where subscription_id not in (select id from subscriptions)",
+            nativeQuery = true)
+    int deleteOrphans();
+
+    long countBySubscriptionId(Long subscriptionId);
 }

@@ -174,8 +174,28 @@ public final class KufarCatalog {
             new FilterOption("28", "48,5"), new FilterOption("13", "49"),
             new FilterOption("29", "49,5"), new FilterOption("14", "50"));
 
-    private static final List<FilterOption> CLOTHES_CONDITION = List.of(
+    /**
+     * Состояние товара. Значения одинаковы для всех категорий (1 — б/у / с пробегом,
+     * 2 — новое / новый), но подпись в объявлении зависит от категории:
+     * у авто это "Новый", у одежды "Новое". Поэтому проверяем только на стороне kufar.
+     */
+    private static final List<FilterOption> CONDITION = List.of(
             new FilterOption("2", "Новое"), new FilterOption("1", "Б/у"));
+
+    /** Тип продавца: cmp — это boolean-параметр, 0 = частное лицо, 1 = компания. */
+    private static final List<FilterOption> SELLERS = List.of(
+            new FilterOption("0", "Частные"), new FilterOption("1", "Компании"));
+
+    /** Фильтры, которые есть у всех категорий. */
+    private static final List<FilterSpec> UNIVERSAL = List.of(
+            new FilterSpec("cmp", "company_ad", "Продавец", false, SELLERS),
+            new FilterSpec("cnd", "condition", "Состояние", false, CONDITION));
+
+    /**
+     * Коды, которые проверяет только kufar: локальная сверка по подписи здесь ложно
+     * отсекала бы валидные объявления (см. комментарий у CONDITION).
+     */
+    private static final java.util.Set<String> SERVER_ONLY_CODES = java.util.Set.of("cnd", "cmp");
 
     private static final List<FilterOption> WOMEN_CLOTHES_TYPES = List.of(
             new FilterOption("2", "Джинсы, брюки"), new FilterOption("3", "Верхняя одежда"),
@@ -225,31 +245,25 @@ public final class KufarCatalog {
     private static final List<FilterOption> CARS_CONDITION = List.of(
             new FilterOption("1", "С пробегом"), new FilterOption("2", "Новый"));
 
+    /** Фильтры, специфичные для категории (универсальные добавляются отдельно). */
     private static final Map<Integer, List<FilterSpec>> FILTERS_BY_CATEGORY = Map.of(
             8080, List.of(
                     new FilterSpec("wcs", "women_clothes_size", "Размер", true, WOMEN_CLOTHES_SIZES),
-                    new FilterSpec("wct", "women_clothes_type", "Тип одежды", false, WOMEN_CLOTHES_TYPES),
-                    new FilterSpec("cnd", "condition", "Состояние", false, CLOTHES_CONDITION)),
+                    new FilterSpec("wct", "women_clothes_type", "Тип одежды", false, WOMEN_CLOTHES_TYPES)),
             19010, List.of(
                     new FilterSpec("mcs", "men_clothes_size", "Размер", true, MEN_CLOTHES_SIZES),
-                    new FilterSpec("mct", "men_clothes_type", "Тип одежды", false, MEN_CLOTHES_TYPES),
-                    new FilterSpec("cnd", "condition", "Состояние", false, CLOTHES_CONDITION)),
+                    new FilterSpec("mct", "men_clothes_type", "Тип одежды", false, MEN_CLOTHES_TYPES)),
             8100, List.of(
                     new FilterSpec("wss", "women_shoes_size", "Размер обуви", true, WOMEN_SHOES_SIZES),
-                    new FilterSpec("wste", "women_shoes_type", "Тип обуви", false, WOMEN_SHOES_TYPES),
-                    new FilterSpec("cnd", "condition", "Состояние", false, CLOTHES_CONDITION)),
+                    new FilterSpec("wste", "women_shoes_type", "Тип обуви", false, WOMEN_SHOES_TYPES)),
             19020, List.of(
                     new FilterSpec("mss", "men_shoes_size", "Размер обуви", true, MEN_SHOES_SIZES),
-                    new FilterSpec("mst", "men_shoes_type", "Тип обуви", false, MEN_SHOES_TYPES),
-                    new FilterSpec("cnd", "condition", "Состояние", false, CLOTHES_CONDITION)),
+                    new FilterSpec("mst", "men_shoes_type", "Тип обуви", false, MEN_SHOES_TYPES)),
             2010, List.of(
                     new FilterSpec("crg", "cars_gearbox", "Коробка передач", false, GEARBOXES),
                     new FilterSpec("cre", "cars_engine", "Двигатель", false, ENGINES),
                     new FilterSpec("crt", "cars_type", "Тип кузова", false, BODY_TYPES),
-                    new FilterSpec("crd", "cars_drive", "Привод", false, DRIVES),
-                    new FilterSpec("cnd", "condition", "Состояние", false, CARS_CONDITION)),
-            12140, List.of(new FilterSpec("cnd", "condition", "Состояние", false, CLOTHES_CONDITION)),
-            12150, List.of(new FilterSpec("cnd", "condition", "Состояние", false, CLOTHES_CONDITION))
+                    new FilterSpec("crd", "cars_drive", "Привод", false, DRIVES))
     );
 
     /** Категории, для которых дополнительно спрашиваем год и пробег. */
@@ -326,6 +340,9 @@ public final class KufarCatalog {
                 SPECS_BY_CODE.putIfAbsent(spec.code(), spec);
             }
         }
+        for (FilterSpec spec : UNIVERSAL) {
+            SPECS_BY_CODE.putIfAbsent(spec.code(), spec);
+        }
     }
 
     private KufarCatalog() {
@@ -347,12 +364,26 @@ public final class KufarCatalog {
         return category(id).map(Category::name).orElse(id == null ? "Любая категория" : "Категория " + id);
     }
 
-    /** Фильтры, которые имеет смысл предложить для категории. */
+    /**
+     * Фильтры, которые имеет смысл предложить: сначала специфичные для категории,
+     * затем универсальные (продавец, состояние).
+     */
     public static List<FilterSpec> filtersFor(Integer categoryId) {
         if (categoryId == null) {
-            return List.of();
+            return UNIVERSAL;
         }
-        return FILTERS_BY_CATEGORY.getOrDefault(categoryId, List.of());
+        List<FilterSpec> specific = FILTERS_BY_CATEGORY.getOrDefault(categoryId, List.of());
+        if (specific.isEmpty()) {
+            return UNIVERSAL;
+        }
+        List<FilterSpec> all = new ArrayList<>(specific);
+        all.addAll(UNIVERSAL);
+        return all;
+    }
+
+    /** Проверять ли фильтр на нашей стороне (некоторые надёжнее оставить kufar). */
+    public static boolean isServerOnly(String code) {
+        return code != null && SERVER_ONLY_CODES.contains(code);
     }
 
     public static Optional<FilterSpec> specByCode(String code) {

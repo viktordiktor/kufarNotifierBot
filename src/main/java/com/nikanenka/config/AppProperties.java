@@ -226,6 +226,10 @@ public class AppProperties {
 
     public static class Storage {
         private String dataDir = "./data";
+        /** Сколько дней хранить отметки о просмотренных объявлениях. */
+        private int seenRetentionDays = 30;
+        /** Сколько дней хранить незавершённые черновики мастеров. */
+        private int chatStateRetentionDays = 3;
 
         public String getDataDir() {
             return dataDir;
@@ -233,6 +237,22 @@ public class AppProperties {
 
         public void setDataDir(String dataDir) {
             this.dataDir = dataDir;
+        }
+
+        public int getSeenRetentionDays() {
+            return seenRetentionDays;
+        }
+
+        public void setSeenRetentionDays(int seenRetentionDays) {
+            this.seenRetentionDays = seenRetentionDays;
+        }
+
+        public int getChatStateRetentionDays() {
+            return chatStateRetentionDays;
+        }
+
+        public void setChatStateRetentionDays(int chatStateRetentionDays) {
+            this.chatStateRetentionDays = chatStateRetentionDays;
         }
     }
 }

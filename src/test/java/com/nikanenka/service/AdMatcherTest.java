@@ -86,6 +86,20 @@ class AdMatcherTest {
     }
 
     @Test
+    void doesNotRejectConditionOrSellerLocally() {
+        Subscription s = subscription(null, null, null, null);
+        Map<String, List<String>> filters = new LinkedHashMap<>();
+        filters.put("cnd", List.of("2")); // Новое
+        filters.put("cmp", List.of("0")); // Частные
+        s.setFilters(FilterParams.encode(filters));
+
+        // У авто подпись "Новый", у одежды "Новое" — локальная сверка по подписи
+        // ложно отсекла бы валидное объявление, поэтому эти коды проверяет только kufar.
+        assertThat(matcher.matches(s, ad("Авто", "", 100000L, Map.of("condition", "Новый")))).isTrue();
+        assertThat(matcher.matches(s, ad("Телефон", "", 100000L, Map.of("condition", "Б/у")))).isTrue();
+    }
+
+    @Test
     void filtersByYearRange() {
         Subscription s = subscription(null, null, null, null);
         s.setYearFrom(2015);

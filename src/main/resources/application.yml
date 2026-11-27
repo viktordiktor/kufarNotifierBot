@@ -66,3 +66,7 @@ kufar:
       health-check-seconds: 900
   storage:
     data-dir: ${KUFAR_DATA_DIR:./data}
+    # Сколько дней хранить отметки о просмотренных объявлениях (защита от повторов).
+    seen-retention-days: ${KUFAR_SEEN_RETENTION_DAYS:30}
+    # Сколько дней хранить брошенные черновики мастеров подписки.
+    chat-state-retention-days: ${KUFAR_CHAT_STATE_RETENTION_DAYS:3}

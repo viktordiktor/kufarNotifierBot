@@ -55,9 +55,26 @@ class KufarCatalogTest {
     }
 
     @Test
-    void hasNoExtraFiltersForElectronics() {
-        assertThat(KufarCatalog.filtersFor(17010)).isEmpty();
-        assertThat(KufarCatalog.filtersFor(null)).isEmpty();
+    void offersUniversalFiltersForAnyCategory() {
+        // продавец и состояние доступны везде — даже там, где нет специфичных фильтров
+        assertThat(KufarCatalog.filtersFor(17010))
+                .extracting(KufarCatalog.FilterSpec::code)
+                .containsExactly("cmp", "cnd");
+        assertThat(KufarCatalog.filtersFor(null))
+                .extracting(KufarCatalog.FilterSpec::code)
+                .containsExactly("cmp", "cnd");
+        // у одежды сначала размеры, универсальные — в конце
+        assertThat(KufarCatalog.filtersFor(8080))
+                .extracting(KufarCatalog.FilterSpec::code)
+                .containsExactly("wcs", "wct", "cmp", "cnd");
+    }
+
+    @Test
+    void marksConditionAndSellerAsServerOnly() {
+        assertThat(KufarCatalog.isServerOnly("cnd")).isTrue();
+        assertThat(KufarCatalog.isServerOnly("cmp")).isTrue();
+        assertThat(KufarCatalog.isServerOnly("wcs")).isFalse();
+        assertThat(KufarCatalog.isServerOnly(null)).isFalse();
     }
 
     @Test

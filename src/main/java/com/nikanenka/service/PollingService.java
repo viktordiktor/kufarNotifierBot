@@ -14,7 +14,6 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -178,15 +177,5 @@ public class PollingService {
             log.debug("Не удалось отправить фото, отправляю текст: {}", ad.id());
         }
         telegram.sendMessage(chatId, caption, null);
-    }
-
-    /** Раз в сутки подчищаем историю просмотренного, чтобы БД не росла бесконечно. */
-    @Scheduled(cron = "0 30 4 * * *")
-    public void cleanup() {
-        Instant cutoff = Instant.now().minus(45, ChronoUnit.DAYS);
-        int removed = seenRepository.deleteOlderThan(cutoff);
-        if (removed > 0) {
-            log.info("Очищено {} старых записей о просмотренных объявлениях", removed);
-        }
     }
 }

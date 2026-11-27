@@ -64,6 +64,20 @@ class KufarLiveSmokeTest {
             run(api, report, new SearchCriteria(2010, null, null, null, null, null, 10, carFilters),
                     "cars_gearbox|cars_engine|cars_type", 0, 0);
 
+            Map<String, List<String>> privateNew = new LinkedHashMap<>();
+            privateNew.put("cmp", List.of("0")); // частные
+            privateNew.put("cnd", List.of("2")); // новые
+            report.append(NL).append("== Телефоны: только частники, только новые ==").append(NL);
+            run(api, report, new SearchCriteria(17010, null, null, null, null, null, 8, privateNew),
+                    "condition", 0, 0);
+
+            Map<String, List<String>> companyNew = new LinkedHashMap<>();
+            companyNew.put("cmp", List.of("1")); // компании
+            companyNew.put("cnd", List.of("2")); // новые
+            report.append(NL).append("== Авто: только компании, только новые ==").append(NL);
+            run(api, report, new SearchCriteria(2010, null, null, null, null, null, 8, companyNew),
+                    "condition", 0, 0);
+
             report.append(NL).append("итого запросов=").append(http.requestCount())
                     .append(" блокировок=").append(http.blockCount())
                     .append(" ошибок=").append(http.failureCount()).append(NL);
@@ -87,6 +101,7 @@ class KufarLiveSmokeTest {
             if (ad.city() != null) {
                 report.append(" | ").append(ad.city());
             }
+            report.append(" | продавец=").append(ad.companyAd() ? "компания" : "частник");
             for (String key : check.split("\\|")) {
                 String value = ad.attribute(key);
                 if (!value.isBlank()) {

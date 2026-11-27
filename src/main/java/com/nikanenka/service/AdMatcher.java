@@ -64,6 +64,9 @@ public class AdMatcher {
             return true;
         }
         for (Map.Entry<String, List<String>> entry : filters.entrySet()) {
+            if (KufarCatalog.isServerOnly(entry.getKey())) {
+                continue;
+            }
             KufarCatalog.FilterSpec spec = KufarCatalog.specByCode(entry.getKey()).orElse(null);
             if (spec == null) {
                 continue;
