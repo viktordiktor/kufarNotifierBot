@@ -28,9 +28,25 @@ public class AdMatcher {
     public boolean matches(Subscription subscription, KufarAd ad) {
         String text = ad.searchableText();
 
-        for (String token : tokenize(subscription.getIncludeWords())) {
-            if (!text.contains(token)) {
-                return false;
+        List<String> include = tokenize(subscription.getIncludeWords());
+        if (!include.isEmpty()) {
+            if (subscription.isAllWordsMode()) {
+                for (String token : include) {
+                    if (!text.contains(token)) {
+                        return false;
+                    }
+                }
+            } else {
+                boolean any = false;
+                for (String token : include) {
+                    if (text.contains(token)) {
+                        any = true;
+                        break;
+                    }
+                }
+                if (!any) {
+                    return false;
+                }
             }
         }
         for (String token : tokenize(subscription.getExcludeWords())) {
@@ -125,6 +141,26 @@ public class AdMatcher {
             }
         }
         return values;
+    }
+
+    /**
+     * Что отправлять в полнотекстовый `query` kufar.
+     *
+     * Поиск kufar трактует несколько слов как «И»: `nike adidas` даёт 649 объявлений
+     * вместо ~5 600 (сумма по отдельности), а `|` и `OR` он не понимает.
+     * Поэтому в режиме «хотя бы одно слово» фразу из нескольких слов отправлять нельзя —
+     * она отсечёт всё, где есть только часть списка. Одиночное слово безопасно в любом режиме.
+     *
+     * @return текст для query или null, если запрос должен идти без него
+     */
+    public static String queryFor(List<String> tokens, boolean allWords) {
+        if (tokens == null || tokens.isEmpty()) {
+            return null;
+        }
+        if (!allWords && tokens.size() > 1) {
+            return null;
+        }
+        return String.join(" ", tokens);
     }
 
     /** Разбивает строку слов в набор уникальных токенов в нижнем регистре. */

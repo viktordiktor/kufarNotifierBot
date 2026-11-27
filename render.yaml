@@ -10,6 +10,6 @@ services:
       - key: TELEGRAM_ADMIN_CHAT_ID
         sync: false
       - key: KUFAR_POLL_INTERVAL
-        value: "240"
+        value: "120"
       - key: KUFAR_DATA_DIR
         value: "/app/data"

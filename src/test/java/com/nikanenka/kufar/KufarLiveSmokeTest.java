@@ -78,6 +78,20 @@ class KufarLiveSmokeTest {
             run(api, report, new SearchCriteria(2010, null, null, null, null, null, 8, companyNew),
                     "condition", 0, 0);
 
+            // OR-режим: без query забираем свежие объявления категории и отбираем локально
+            com.nikanenka.domain.Subscription anySub = new com.nikanenka.domain.Subscription();
+            anySub.setIncludeWords("nike, adidas");
+            anySub.setMatchMode("ANY");
+            com.nikanenka.service.AdMatcher matcher = new com.nikanenka.service.AdMatcher();
+            List<KufarAd> wide = api.search(new SearchCriteria(8080, null, null, null, null, null, 100));
+            List<KufarAd> matched = wide.stream().filter(ad -> matcher.matches(anySub, ad)).toList();
+            report.append(NL).append("== Одежда: «хотя бы одно слово» (nike, adidas) ==").append(NL)
+                    .append("взято свежих: ").append(wide.size())
+                    .append(", подошло: ").append(matched.size()).append(NL);
+            for (KufarAd ad : matched.subList(0, Math.min(5, matched.size()))) {
+                report.append("  - ").append(ad.title()).append(NL);
+            }
+
             report.append(NL).append("итого запросов=").append(http.requestCount())
                     .append(" блокировок=").append(http.blockCount())
                     .append(" ошибок=").append(http.failureCount()).append(NL);

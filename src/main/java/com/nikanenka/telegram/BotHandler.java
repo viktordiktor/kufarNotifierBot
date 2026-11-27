@@ -95,6 +95,7 @@ public class BotHandler {
         public String query;
         public String includeWords;
         public String excludeWords;
+        public String matchMode = "ANY";
     }
 
     // ---------------------------------------------------------------- updates
@@ -166,6 +167,11 @@ public class BotHandler {
             askCity(chatId);
         } else if (data.startsWith("loc:")) {
             pickLocation(chatId, data.substring(4));
+        } else if (data.equals("words:mode")) {
+            Draft draft = draft(chatId);
+            draft.matchMode = "ALL".equals(draft.matchMode) ? "ANY" : "ALL";
+            saveState(chatId, STEP_WORDS, draft);
+            askWords(chatId, messageId);
         } else if (data.equals("skip:words")) {
             applyWords(chatId, "-");
         } else if (data.equals("save")) {
@@ -610,13 +616,30 @@ public class BotHandler {
     // ---------------------------------------------------------------- слова
 
     private void askWords(long chatId) {
+        askWords(chatId, 0);
+    }
+
+    private void askWords(long chatId, long messageId) {
+        Draft draft = draft(chatId);
+        boolean all = "ALL".equals(draft.matchMode);
+        String text = "<b>Ключевые слова</b> (необязательно).\n\n"
+                + (all
+                ? "Режим: <b>нужны ВСЕ слова</b> — пришлю объявление, где есть каждое.\n"
+                : "Режим: <b>хотя бы одно слово</b> — пришлю всё, где есть любое из них.\n")
+                + "\nСлова через запятую или пробел. Исключения — после <code>|</code>:\n"
+                + "<code>nike, adidas | детское</code>\n\n"
+                + "Отправьте <code>-</code>, чтобы искать без слов.";
+
         InlineKeyboard keyboard = InlineKeyboard.create()
+                .row(InlineKeyboard.Button.callback(
+                        all ? "🔀 Хватит любого слова" : "🔗 Нужны все слова", "words:mode"))
                 .row(InlineKeyboard.Button.callback("Без ключевых слов", "skip:words"))
                 .row(InlineKeyboard.Button.callback("✖️ Отмена", "cancel"));
-        telegram.sendMessage(chatId, "<b>Ключевые слова</b> (необязательно).\n\n"
-                + "Все слова должны встречаться в объявлении. Исключения — после <code>|</code>:\n"
-                + "<code>iphone 13 | битый, ремонт</code>\n\n"
-                + "Отправьте <code>-</code>, чтобы искать без слов.", keyboard);
+
+        if (messageId > 0 && telegram.editMessageText(chatId, messageId, text, keyboard)) {
+            return;
+        }
+        telegram.sendMessage(chatId, text, keyboard);
     }
 
     private void applyWords(long chatId, String text) {
@@ -630,8 +653,10 @@ public class BotHandler {
             String[] halves = trimmed.split("\\|", 2);
             String include = halves[0].trim();
             String exclude = halves.length > 1 ? halves[1].trim() : "";
-            draft.query = include.isEmpty() ? null : include;
-            draft.includeWords = include.isEmpty() ? null : String.join(", ", AdMatcher.tokenize(include));
+            List<String> tokens = AdMatcher.tokenize(include);
+            boolean all = "ALL".equals(draft.matchMode);
+            draft.includeWords = tokens.isEmpty() ? null : String.join(", ", tokens);
+            draft.query = AdMatcher.queryFor(tokens, all);
             draft.excludeWords = exclude.isEmpty() ? null : String.join(", ", AdMatcher.tokenize(exclude));
         }
         saveState(chatId, STEP_CONFIRM, draft);
@@ -651,7 +676,8 @@ public class BotHandler {
                 draft.priceMax,
                 draft.cityName,
                 draft.includeWords,
-                draft.excludeWords)
+                draft.excludeWords,
+                draft.matchMode)
                 + "\n⏱ Проверка каждые " + (properties.getPoll().getDefaultIntervalSeconds() / 60) + " мин.";
 
         InlineKeyboard keyboard = InlineKeyboard.create()
@@ -669,7 +695,8 @@ public class BotHandler {
                             Long priceMax,
                             String cityName,
                             String includeWords,
-                            String excludeWords) {
+                            String excludeWords,
+                            String matchMode) {
         StringBuilder sb = new StringBuilder();
         sb.append("🗂 Категория: <b>").append(AdFormatter.escape(
                 categoryName == null ? "Любая" : categoryName)).append("</b>\n");
@@ -688,7 +715,9 @@ public class BotHandler {
         sb.append("📍 Город: <b>").append(AdFormatter.escape(
                 cityName == null ? "Вся Беларусь" : cityName)).append("</b>\n");
         if (includeWords != null) {
-            sb.append("🔎 Слова: <b>").append(AdFormatter.escape(includeWords)).append("</b>\n");
+            boolean all = "ALL".equals(matchMode);
+            sb.append(all ? "🔎 Слова (все): <b>" : "🔎 Слова (любое): <b>")
+                    .append(AdFormatter.escape(includeWords)).append("</b>\n");
         }
         if (excludeWords != null) {
             sb.append("🚫 Исключить: <b>").append(AdFormatter.escape(excludeWords)).append("</b>\n");
@@ -726,7 +755,7 @@ public class BotHandler {
         String name = buildName(draft);
         Subscription subscription = subscriptions.create(chatId, name, draft.categoryId,
                 draft.priceMin, draft.priceMax, draft.regionId, draft.areaId, draft.cityName,
-                draft.query, draft.includeWords, draft.excludeWords,
+                draft.query, draft.includeWords, draft.excludeWords, draft.matchMode,
                 draft.filters, draft.yearFrom, draft.yearTo, draft.mileageMax);
         reset(chatId);
         telegram.sendMessage(chatId, "✅ Подписка <b>#" + subscription.getId() + " " + AdFormatter.escape(name)
@@ -782,7 +811,7 @@ public class BotHandler {
                 FilterParams.decode(s.getFilters()),
                 s.getYearFrom(), s.getYearTo(), s.getMileageMax(),
                 s.getPriceMin(), s.getPriceMax(),
-                s.getCityName(), s.getIncludeWords(), s.getExcludeWords()));
+                s.getCityName(), s.getIncludeWords(), s.getExcludeWords(), s.getMatchMode()));
         sb.append("📊 Уведомлений: ").append(s.getNotifiedCount());
         if (s.getLastCheckedAt() != null) {
             sb.append(" · проверено ").append(AdFormatter.ago(s.getLastCheckedAt()));

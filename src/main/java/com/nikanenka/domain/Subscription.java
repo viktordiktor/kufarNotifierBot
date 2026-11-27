@@ -47,6 +47,12 @@ public class Subscription {
     /** Слова-исключения (через запятую). */
     private String excludeWords;
 
+    /**
+     * ANY — достаточно хотя бы одного слова (по умолчанию), ALL — нужны все слова.
+     * Колонка nullable: у подписок, созданных до появления режима, значение отсутствует.
+     */
+    private String matchMode = "ANY";
+
     /** Атрибутные фильтры kufar: "wcs=3,4;cnd=2" (см. FilterParams). */
     @Column(length = 1000)
     private String filters;
@@ -173,6 +179,19 @@ public class Subscription {
 
     public void setExcludeWords(String excludeWords) {
         this.excludeWords = excludeWords;
+    }
+
+    public String getMatchMode() {
+        return matchMode;
+    }
+
+    public void setMatchMode(String matchMode) {
+        this.matchMode = matchMode;
+    }
+
+    /** Нужны все слова? Иначе достаточно любого. */
+    public boolean isAllWordsMode() {
+        return "ALL".equalsIgnoreCase(matchMode);
     }
 
     public String getFilters() {

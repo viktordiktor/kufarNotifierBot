@@ -32,11 +32,33 @@ class AdMatcherTest {
     }
 
     @Test
-    void requiresAllIncludeWords() {
-        Subscription s = subscription("iphone, 13", null, null, null);
+    void anyWordModeMatchesIfAtLeastOneWordPresent() {
+        // по умолчанию достаточно любого слова
+        Subscription s = subscription("nike, adidas", null, null, null);
 
-        assertThat(matcher.matches(s, ad("iPhone 13 Pro", "Отличное состояние", 200000L, Map.of()))).isTrue();
-        assertThat(matcher.matches(s, ad("iPhone 14 Pro", "Отличное состояние", 200000L, Map.of()))).isFalse();
+        assertThat(matcher.matches(s, ad("Куртка Nike", "", 10000L, Map.of()))).isTrue();
+        assertThat(matcher.matches(s, ad("Костюм Adidas", "", 10000L, Map.of()))).isTrue();
+        assertThat(matcher.matches(s, ad("Куртка Puma", "", 10000L, Map.of()))).isFalse();
+    }
+
+    @Test
+    void sendsQueryOnlyWhenItCannotBreakOrSemantics() {
+        // «хотя бы одно слово»: фразу из нескольких слов в query не шлём — kufar ищет по AND
+        assertThat(AdMatcher.queryFor(List.of("nike", "adidas"), false)).isNull();
+        // одно слово безопасно в любом режиме
+        assertThat(AdMatcher.queryFor(List.of("nike"), false)).isEqualTo("nike");
+        // «все слова»: query помогает сузить выборку
+        assertThat(AdMatcher.queryFor(List.of("nike", "adidas"), true)).isEqualTo("nike adidas");
+        assertThat(AdMatcher.queryFor(List.of(), true)).isNull();
+    }
+
+    @Test
+    void allWordsModeRequiresEveryWord() {
+        Subscription s = subscription("nike, adidas", null, null, null);
+        s.setMatchMode("ALL");
+
+        assertThat(matcher.matches(s, ad("Костюм Adidas Nike", "", 10000L, Map.of()))).isTrue();
+        assertThat(matcher.matches(s, ad("Куртка Nike", "", 10000L, Map.of()))).isFalse();
     }
 
     @Test
