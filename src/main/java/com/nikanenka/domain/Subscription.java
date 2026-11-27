@@ -47,6 +47,18 @@ public class Subscription {
     /** Слова-исключения (через запятую). */
     private String excludeWords;
 
+    /** Атрибутные фильтры kufar: "wcs=3,4;cnd=2" (см. FilterParams). */
+    @Column(length = 1000)
+    private String filters;
+
+    /** Год выпуска: диапазон проверяется на нашей стороне (API умеет только точный год). */
+    private Integer yearFrom;
+
+    private Integer yearTo;
+
+    /** Максимальный пробег, км — тоже проверяется на нашей стороне. */
+    private Long mileageMax;
+
     @Column(nullable = false)
     private boolean enabled = true;
 
@@ -161,6 +173,38 @@ public class Subscription {
 
     public void setExcludeWords(String excludeWords) {
         this.excludeWords = excludeWords;
+    }
+
+    public String getFilters() {
+        return filters;
+    }
+
+    public void setFilters(String filters) {
+        this.filters = filters;
+    }
+
+    public Integer getYearFrom() {
+        return yearFrom;
+    }
+
+    public void setYearFrom(Integer yearFrom) {
+        this.yearFrom = yearFrom;
+    }
+
+    public Integer getYearTo() {
+        return yearTo;
+    }
+
+    public void setYearTo(Integer yearTo) {
+        this.yearTo = yearTo;
+    }
+
+    public Long getMileageMax() {
+        return mileageMax;
+    }
+
+    public void setMileageMax(Long mileageMax) {
+        this.mileageMax = mileageMax;
     }
 
     public boolean isEnabled() {

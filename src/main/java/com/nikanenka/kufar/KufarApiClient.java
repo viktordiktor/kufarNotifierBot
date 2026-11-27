@@ -1,16 +1,18 @@
 package com.nikanenka.kufar;
 
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
 import com.nikanenka.antidetect.KufarHttpClient;
 import okhttp3.HttpUrl;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -19,7 +21,10 @@ import java.util.Optional;
  * Используем именно API (api.kufar.by), а не HTML-страницы:
  *  - нет JS-челленджей и рендеринга;
  *  - ответ в 20 раз меньше;
- *  - фильтры (цена/город/категория/текст) применяются на стороне kufar.
+ *  - фильтры (цена/город/категория/размер/коробка передач) применяются на стороне kufar.
+ *
+ * Важно: атрибутные фильтры API принимает только короткими кодами из поля "pu"
+ * (wcs, wss, crg...), любые другие имена → 422. Мультивыбор — повторяющийся параметр.
  */
 @Component
 public class KufarApiClient {
@@ -89,6 +94,19 @@ public class KufarApiClient {
         if (c.areaId() != null) {
             builder.addQueryParameter("ar", String.valueOf(c.areaId()));
         }
+        // Атрибутные фильтры: мультивыбор передаётся повтором параметра (wss=3&wss=4).
+        if (c.extraParams() != null) {
+            c.extraParams().forEach((code, values) -> {
+                if (values == null) {
+                    return;
+                }
+                for (String value : values) {
+                    if (value != null && !value.isBlank()) {
+                        builder.addQueryParameter(code, value);
+                    }
+                }
+            });
+        }
         return builder.build().toString();
     }
 
@@ -123,24 +141,28 @@ public class KufarApiClient {
         String city = null;
         String region = null;
         String seller = null;
+        Map<String, String> attributes = new LinkedHashMap<>();
 
         for (JsonNode p : ad.path("ad_parameters")) {
             String name = text(p, "p");
+            if (name.isBlank()) {
+                continue;
+            }
+            attributes.put(name, paramText(p));
             switch (name) {
                 case "category" -> {
-                    categoryName = text(p, "vl");
-                    Integer parsed = tryInt(text(ad, "category"));
-                    categoryId = parsed;
+                    categoryName = paramText(p);
+                    categoryId = tryInt(text(ad, "category"));
                 }
-                case "area" -> city = text(p, "vl");
-                case "region" -> region = text(p, "vl");
+                case "area" -> city = paramText(p);
+                case "region" -> region = paramText(p);
                 default -> {
                 }
             }
         }
         for (JsonNode p : ad.path("account_parameters")) {
             if ("name".equals(text(p, "p"))) {
-                seller = text(p, "vl");
+                seller = paramText(p);
             }
         }
         if (categoryId == null) {
@@ -170,7 +192,8 @@ public class KufarApiClient {
                 "https://www.kufar.by/item/" + id,
                 images,
                 seller,
-                ad.path("company_ad").asBoolean(false)
+                ad.path("company_ad").asBoolean(false),
+                attributes
         );
     }
 
@@ -180,6 +203,35 @@ public class KufarApiClient {
             return "";
         }
         return value.isValueNode() ? value.asText() : "";
+    }
+
+    /**
+     * Подпись параметра объявления. Для массивов (размеры, цвета) склеиваем через запятую;
+     * если подписи нет — отдаём сырое значение (например, пробег).
+     */
+    private static String paramText(JsonNode parameter) {
+        String label = joinValues(parameter.get("vl"));
+        if (!label.isBlank()) {
+            return label;
+        }
+        return joinValues(parameter.get("v"));
+    }
+
+    private static String joinValues(JsonNode node) {
+        if (node == null || node.isNull()) {
+            return "";
+        }
+        if (node.isArray()) {
+            List<String> parts = new ArrayList<>();
+            for (JsonNode item : node) {
+                String value = item.asText("").trim();
+                if (!value.isEmpty()) {
+                    parts.add(value);
+                }
+            }
+            return String.join(", ", parts);
+        }
+        return node.asText("").trim();
     }
 
     private static Integer tryInt(String raw) {

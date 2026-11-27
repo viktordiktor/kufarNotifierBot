@@ -108,6 +108,21 @@ public class TelegramClient {
         return messageId(response);
     }
 
+    /** Обновить существующее сообщение на месте (экраны с галочками). */
+    public boolean editMessageText(long chatId, long messageId, String html, InlineKeyboard keyboard) {
+        FormBody.Builder form = new FormBody.Builder()
+                .add("chat_id", String.valueOf(chatId))
+                .add("message_id", String.valueOf(messageId))
+                .add("text", html)
+                .add("parse_mode", "HTML")
+                .add("disable_web_page_preview", "true");
+        if (keyboard != null && !keyboard.isEmpty()) {
+            form.add("reply_markup", keyboard.toJson());
+        }
+        JsonNode response = post("editMessageText", form.build());
+        return response != null && response.path("ok").asBoolean(false);
+    }
+
     public void answerCallback(String callbackId, String text) {
         FormBody.Builder form = new FormBody.Builder().add("callback_query_id", callbackId);
         if (text != null && !text.isBlank()) {

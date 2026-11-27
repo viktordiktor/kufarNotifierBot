@@ -3,9 +3,14 @@ package com.nikanenka.kufar;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Нормализованное объявление kufar. Цены хранятся в копейках/центах (как отдаёт API).
+ *
+ * @param attributes все параметры объявления: имя параметра → подпись
+ *                   (например "regdate" → "2017", "women_shoes_size" → "38, 38,5",
+ *                   "cars_gearbox" → "Механика"). Нужны для проверки фильтров на нашей стороне.
  */
 public record KufarAd(
         long id,
@@ -22,7 +27,8 @@ public record KufarAd(
         String url,
         List<String> images,
         String seller,
-        boolean companyAd
+        boolean companyAd,
+        Map<String, String> attributes
 ) {
 
     /**
@@ -45,25 +51,25 @@ public record KufarAd(
         return "Договорная";
     }
 
+    /** Копейки → "66 134,20" (разделитель разрядов — пробел, дробная часть — запятая). */
     private String format(long minorUnits) {
-        BigDecimal value = BigDecimal.valueOf(minorUnits).movePointLeft(2);
-        BigDecimal stripped = value.stripTrailingZeros();
-        if (stripped.scale() < 0) {
-            stripped = stripped.setScale(0);
-        }
-        String plain = stripped.toPlainString();
-        int dot = plain.indexOf('.');
-        String integerPart = dot >= 0 ? plain.substring(0, dot) : plain;
-        String fraction = dot >= 0 ? plain.substring(dot) : "";
+        long absolute = Math.abs(minorUnits);
+        long whole = absolute / 100;
+        long cents = absolute % 100;
         StringBuilder grouped = new StringBuilder();
+        String digits = String.valueOf(whole);
         int count = 0;
-        for (int i = integerPart.length() - 1; i >= 0; i--) {
-            grouped.append(integerPart.charAt(i));
+        for (int i = digits.length() - 1; i >= 0; i--) {
+            grouped.append(digits.charAt(i));
             if (++count % 3 == 0 && i > 0) {
                 grouped.append(' ');
             }
         }
-        return grouped.reverse() + fraction;
+        String result = grouped.reverse().toString();
+        if (cents == 0) {
+            return result;
+        }
+        return result + "," + (cents < 10 ? "0" + cents : String.valueOf(cents));
     }
 
     public String mainImage() {
@@ -74,5 +80,39 @@ public record KufarAd(
     public String searchableText() {
         String desc = description == null ? "" : description;
         return (title + " " + desc).toLowerCase();
+    }
+
+    public String attribute(String paramName) {
+        if (attributes == null || paramName == null) {
+            return "";
+        }
+        String value = attributes.get(paramName);
+        return value == null ? "" : value;
+    }
+
+    /** Первое целое из атрибута (год выпуска), иначе null. */
+    public Integer intAttribute(String paramName) {
+        String raw = attribute(paramName).replaceAll("[^0-9].*$", "").trim();
+        if (raw.isEmpty()) {
+            return null;
+        }
+        try {
+            return Integer.valueOf(raw);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /** Первое целое из атрибута (пробег), иначе null. */
+    public Long longAttribute(String paramName) {
+        String raw = attribute(paramName).replaceAll("[^0-9].*$", "").trim();
+        if (raw.isEmpty()) {
+            return null;
+        }
+        try {
+            return Long.valueOf(raw);
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 }

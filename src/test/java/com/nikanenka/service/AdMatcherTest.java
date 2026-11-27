@@ -1,11 +1,14 @@
 package com.nikanenka.service;
 
 import com.nikanenka.domain.Subscription;
+import com.nikanenka.kufar.FilterParams;
 import com.nikanenka.kufar.KufarAd;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -13,9 +16,10 @@ class AdMatcherTest {
 
     private final AdMatcher matcher = new AdMatcher();
 
-    private KufarAd ad(String title, String description, Long priceByn) {
+    private KufarAd ad(String title, String description, Long priceByn, Map<String, String> attributes) {
         return new KufarAd(1L, title, description, priceByn, null, "BYR", 17010, "Мобильные телефоны",
-                "Минск", "Минск", Instant.now(), "https://www.kufar.by/item/1", List.of(), "Иван", false);
+                "Минск", "Минск", Instant.now(), "https://www.kufar.by/item/1", List.of(), "Иван",
+                false, attributes);
     }
 
     private Subscription subscription(String include, String exclude, Long min, Long max) {
@@ -31,38 +35,73 @@ class AdMatcherTest {
     void requiresAllIncludeWords() {
         Subscription s = subscription("iphone, 13", null, null, null);
 
-        assertThat(matcher.matches(s, ad("iPhone 13 Pro", "Отличное состояние", 200000L))).isTrue();
-        assertThat(matcher.matches(s, ad("iPhone 14 Pro", "Отличное состояние", 200000L))).isFalse();
+        assertThat(matcher.matches(s, ad("iPhone 13 Pro", "Отличное состояние", 200000L, Map.of()))).isTrue();
+        assertThat(matcher.matches(s, ad("iPhone 14 Pro", "Отличное состояние", 200000L, Map.of()))).isFalse();
     }
 
     @Test
     void rejectsExcludedWords() {
         Subscription s = subscription("iphone", "битый, ремонт", null, null);
 
-        assertThat(matcher.matches(s, ad("iPhone 13", "Как новый", 200000L))).isTrue();
-        assertThat(matcher.matches(s, ad("iPhone 13", "Битый экран", 200000L))).isFalse();
+        assertThat(matcher.matches(s, ad("iPhone 13", "Как новый", 200000L, Map.of()))).isTrue();
+        assertThat(matcher.matches(s, ad("iPhone 13", "Битый экран", 200000L, Map.of()))).isFalse();
     }
 
     @Test
     void filtersByPriceRangeInRubles() {
         Subscription s = subscription(null, null, 300L, 1000L);
 
-        assertThat(matcher.matches(s, ad("Телефон", "", 50000L))).isTrue();       // 500 BYN — в диапазоне
-        assertThat(matcher.matches(s, ad("Телефон", "", 25000L))).isFalse();      // 250 BYN — дешевле
-        assertThat(matcher.matches(s, ad("Телефон", "", 150000L))).isFalse();     // 1500 BYN — дороже
+        assertThat(matcher.matches(s, ad("Телефон", "", 50000L, Map.of()))).isTrue();   // 500 BYN
+        assertThat(matcher.matches(s, ad("Телефон", "", 25000L, Map.of()))).isFalse();  // 250 BYN
+        assertThat(matcher.matches(s, ad("Телефон", "", 150000L, Map.of()))).isFalse(); // 1500 BYN
     }
 
     @Test
     void rejectsAdsWithoutPriceWhenRangeIsSet() {
         Subscription s = subscription(null, null, 100L, 200L);
 
-        assertThat(matcher.matches(s, ad("Телефон", "", null))).isFalse();
+        assertThat(matcher.matches(s, ad("Телефон", "", null, Map.of()))).isFalse();
     }
 
     @Test
     void passesEverythingWithoutFilters() {
         Subscription s = subscription(null, null, null, null);
 
-        assertThat(matcher.matches(s, ad("Что угодно", "", 1L))).isTrue();
+        assertThat(matcher.matches(s, ad("Что угодно", "", 1L, Map.of()))).isTrue();
+    }
+
+    @Test
+    void matchesAnySelectedSize() {
+        Subscription s = subscription(null, null, null, null);
+        Map<String, List<String>> filters = new LinkedHashMap<>();
+        filters.put("wss", List.of("6", "7")); // 38 и 39
+        s.setFilters(FilterParams.encode(filters));
+
+        assertThat(matcher.matches(s, ad("Кроссовки", "", 10000L,
+                Map.of("women_shoes_size", "38, 38,5")))).isTrue();
+        assertThat(matcher.matches(s, ad("Кроссовки", "", 10000L,
+                Map.of("women_shoes_size", "41")))).isFalse();
+        // параметра нет в объявлении — не отбрасываем, сервер уже отфильтровал
+        assertThat(matcher.matches(s, ad("Кроссовки", "", 10000L, Map.of()))).isTrue();
+    }
+
+    @Test
+    void filtersByYearRange() {
+        Subscription s = subscription(null, null, null, null);
+        s.setYearFrom(2015);
+        s.setYearTo(2020);
+
+        assertThat(matcher.matches(s, ad("Авто", "", 100000L, Map.of("regdate", "2017")))).isTrue();
+        assertThat(matcher.matches(s, ad("Авто", "", 100000L, Map.of("regdate", "2010")))).isFalse();
+        assertThat(matcher.matches(s, ad("Авто", "", 100000L, Map.of("regdate", "2022")))).isFalse();
+    }
+
+    @Test
+    void filtersByMaxMileage() {
+        Subscription s = subscription(null, null, null, null);
+        s.setMileageMax(150_000L);
+
+        assertThat(matcher.matches(s, ad("Авто", "", 100000L, Map.of("mileage", "120000")))).isTrue();
+        assertThat(matcher.matches(s, ad("Авто", "", 100000L, Map.of("mileage", "200000")))).isFalse();
     }
 }

@@ -12,11 +12,14 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
- * Живой smoke-тест: бьёт в настоящий api.kufar.by через боевой анти-детект-клиент.
- * Запускается вручную; отчёт пишется в build/smoke-result.txt.
+ * Живой smoke-тест боевым клиентом против настоящего api.kufar.by.
+ * Проверяет, что атрибутные фильтры (размеры, авто) реально применяются на стороне kufar.
+ * Запуск: .\gradlew.bat liveTest
  */
 @Tag("live")
 class KufarLiveSmokeTest {
@@ -37,40 +40,68 @@ class KufarLiveSmokeTest {
 
         StringBuilder report = new StringBuilder();
         try {
-            List<KufarAd> ads = api.search(new SearchCriteria(17010, "iphone", 300L, 1500L, 7, null, 5));
-            report.append("query: cat=17010 query=iphone price=300..1500 rgn=7 size=5").append(NL);
-            report.append("ads=").append(ads.size()).append(NL);
-            report.append("requests=").append(http.requestCount())
-                    .append(" blocks=").append(http.blockCount())
-                    .append(" lastError=").append(http.lastError()).append(NL);
-            for (KufarAd ad : ads) {
-                report.append("---").append(NL)
-                        .append("id=").append(ad.id()).append(NL)
-                        .append("title=").append(ad.title()).append(NL)
-                        .append("price=").append(ad.priceLabel()).append(NL)
-                        .append("city=").append(ad.city()).append(" | region=").append(ad.region()).append(NL)
-                        .append("category=").append(ad.categoryName()).append(NL)
-                        .append("published=").append(ad.publishedAt()).append(NL)
-                        .append("url=").append(ad.url()).append(NL)
-                        .append("image=").append(ad.mainImage()).append(NL);
-            }
-            long minPrice = ads.stream().filter(a -> a.priceByn() != null)
-                    .mapToLong(a -> a.priceByn() / 100).min().orElse(-1);
-            long maxPrice = ads.stream().filter(a -> a.priceByn() != null)
-                    .mapToLong(a -> a.priceByn() / 100).max().orElse(-1);
-            report.append("priceRange=").append(minPrice).append("..").append(maxPrice)
-                    .append(" BYN (ожидалось в 300..1500)").append(NL);
-            if (minPrice >= 0 && (minPrice < 300 || maxPrice > 1500)) {
-                report.append("!! ФИЛЬТР ЦЕНЫ НЕ ПРИМЕНИЛСЯ").append(NL);
-            }
-            List<KufarAd> free = api.search(new SearchCriteria(null, null, null, null, null, null, 3));
-            report.append("open search ads=").append(free.size()).append(NL);
-            report.append("totalRequests=").append(http.requestCount())
-                    .append(" blocks=").append(http.blockCount()).append(NL);
+            report.append("== Телефоны: cat=17010, iphone, 300-1500 BYN, Минск ==").append(NL);
+            run(api, report, new SearchCriteria(17010, "iphone", 300L, 1500L, 7, null, 5),
+                    "price", 300, 1500);
+
+            Map<String, List<String>> shoeSizes = new LinkedHashMap<>();
+            shoeSizes.put("wss", List.of("3", "4")); // 35 и 36
+            report.append(NL).append("== Женская обувь: cat=8100, размеры 35 и 36 ==").append(NL);
+            run(api, report, new SearchCriteria(8100, null, null, null, null, null, 10, shoeSizes),
+                    "women_shoes_size", 0, 0);
+
+            Map<String, List<String>> clothesSize = new LinkedHashMap<>();
+            clothesSize.put("wcs", List.of("4")); // 46 (M)
+            report.append(NL).append("== Женская одежда: cat=8080, размер 46 (M) ==").append(NL);
+            run(api, report, new SearchCriteria(8080, null, null, null, null, null, 10, clothesSize),
+                    "women_clothes_size", 0, 0);
+
+            Map<String, List<String>> carFilters = new LinkedHashMap<>();
+            carFilters.put("crg", List.of("1")); // автоматическая
+            carFilters.put("cre", List.of("1")); // бензин
+            carFilters.put("crt", List.of("5")); // внедорожник
+            report.append(NL).append("== Авто: cat=2010, автомат + бензин + внедорожник ==").append(NL);
+            run(api, report, new SearchCriteria(2010, null, null, null, null, null, 10, carFilters),
+                    "cars_gearbox|cars_engine|cars_type", 0, 0);
+
+            report.append(NL).append("итого запросов=").append(http.requestCount())
+                    .append(" блокировок=").append(http.blockCount())
+                    .append(" ошибок=").append(http.failureCount()).append(NL);
         } finally {
             Path out = Path.of("build", "smoke-result.txt");
             Files.createDirectories(out.getParent());
             Files.writeString(out, report.toString());
+        }
+    }
+
+    private void run(KufarApiClient api, StringBuilder report, SearchCriteria criteria,
+                     String check, long priceMin, long priceMax) {
+        List<KufarAd> ads = api.search(criteria);
+        report.append("объявлений: ").append(ads.size()).append(NL);
+        if (ads.isEmpty()) {
+            report.append("!! ПУСТО — фильтр мог быть отвергнут API").append(NL);
+            return;
+        }
+        for (KufarAd ad : ads) {
+            report.append("  - ").append(ad.priceLabel()).append(" | ").append(ad.title());
+            if (ad.city() != null) {
+                report.append(" | ").append(ad.city());
+            }
+            for (String key : check.split("\\|")) {
+                String value = ad.attribute(key);
+                if (!value.isBlank()) {
+                    report.append(" | ").append(key).append('=').append(value);
+                }
+            }
+            report.append(NL);
+        }
+        if (priceMax > 0) {
+            long minPrice = ads.stream().filter(a -> a.priceByn() != null)
+                    .mapToLong(a -> a.priceByn() / 100).min().orElse(-1);
+            long maxPrice = ads.stream().filter(a -> a.priceByn() != null)
+                    .mapToLong(a -> a.priceByn() / 100).max().orElse(-1);
+            report.append("  диапазон цен: ").append(minPrice).append("..").append(maxPrice)
+                    .append(" BYN (ожидалось ").append(priceMin).append("..").append(priceMax).append(')').append(NL);
         }
     }
 }

@@ -1,16 +1,19 @@
 package com.nikanenka.kufar;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 /**
- * Справочник категорий и городов kufar.
+ * Справочник категорий, городов и фильтров kufar.
  *
- * Все id проверены живыми запросами к API (не выдуманы): категория отдаёт
- * объявления, город — свой регион. Список сознательно короткий: это популярные
- * разделы, а не полное дерево на 200 листов.
+ * Все id и коды параметров проверены живыми запросами к API, а не выдуманы:
+ * код параметра — это поле "pu" из объявления (у региона "rgn", у города "ar",
+ * у размера женской обуви "wss" и т.д.), значение — id варианта из списка.
+ *
+ * Мультивыбор передаётся повторяющимся параметром: wss=3&wss=4.
  */
 public final class KufarCatalog {
 
@@ -18,6 +21,21 @@ public final class KufarCatalog {
     }
 
     public record CategoryGroup(String title, String emoji, List<Category> items) {
+    }
+
+    /** Вариант значения фильтра: id для API + человекочитаемая подпись. */
+    public record FilterOption(String id, String label) {
+    }
+
+    /**
+     * Описание одного фильтра категории.
+     *
+     * @param code      код параметра в API (pu)
+     * @param paramName имя параметра в объявлении (p) — для проверки на нашей стороне
+     * @param multi     можно ли выбрать несколько значений
+     */
+    public record FilterSpec(String code, String paramName, String title, boolean multi,
+                             List<FilterOption> options) {
     }
 
     /**
@@ -75,8 +93,9 @@ public final class KufarCatalog {
             new CategoryGroup("Одежда и обувь", "👕", List.of(
                     new Category(8080, "Женская одежда"),
                     new Category(8100, "Женская обувь"),
-                    new Category(8020, "Женские аксессуары"),
+                    new Category(19010, "Мужская одежда"),
                     new Category(19020, "Мужская обувь"),
+                    new Category(8020, "Женские аксессуары"),
                     new Category(19030, "Мужские аксессуары"))),
             new CategoryGroup("Детям", "🧸", List.of(
                     new Category(12050, "Коляски"),
@@ -108,10 +127,147 @@ public final class KufarCatalog {
                     new Category(7010, "Все остальное")))
     );
 
+    // ------------------------------------------------------------------ фильтры
+
+    /** Размеры женской одежды (wcs). */
+    private static final List<FilterOption> WOMEN_CLOTHES_SIZES = List.of(
+            new FilterOption("1", "<40"), new FilterOption("2", "42 (XS)"),
+            new FilterOption("3", "44 (S)"), new FilterOption("4", "46 (M)"),
+            new FilterOption("5", "48 (L)"), new FilterOption("6", "50 (XL)"),
+            new FilterOption("7", "52 (XXL)"), new FilterOption("8", "54 (XXXL)"),
+            new FilterOption("9", "56 (BXL)"), new FilterOption("10", "58"),
+            new FilterOption("11", "60"));
+
+    /** Размеры мужской одежды (mcs). */
+    private static final List<FilterOption> MEN_CLOTHES_SIZES = List.of(
+            new FilterOption("1", "<42"), new FilterOption("2", "44 (XS)"),
+            new FilterOption("3", "46 (S)"), new FilterOption("4", "48 (M)"),
+            new FilterOption("5", "50 (L)"), new FilterOption("6", "52 (XL)"),
+            new FilterOption("7", "52-54 (XXL)"), new FilterOption("8", "54-56 (XXXL)"),
+            new FilterOption("9", "58"), new FilterOption("10", "60"),
+            new FilterOption("23", "Универсальный"));
+
+    /** Размеры женской обуви (wss), включая полуразмеры. */
+    private static final List<FilterOption> WOMEN_SHOES_SIZES = List.of(
+            new FilterOption("3", "35"), new FilterOption("13", "35,5"),
+            new FilterOption("4", "36"), new FilterOption("14", "36,5"),
+            new FilterOption("5", "37"), new FilterOption("15", "37,5"),
+            new FilterOption("6", "38"), new FilterOption("16", "38,5"),
+            new FilterOption("7", "39"), new FilterOption("17", "39,5"),
+            new FilterOption("8", "40"), new FilterOption("18", "40,5"),
+            new FilterOption("9", "41"), new FilterOption("10", "42"),
+            new FilterOption("11", ">42"));
+
+    /** Размеры мужской обуви (mss), включая полуразмеры. */
+    private static final List<FilterOption> MEN_SHOES_SIZES = List.of(
+            new FilterOption("1", "<38"), new FilterOption("2", "38"),
+            new FilterOption("18", "38,5"), new FilterOption("3", "39"),
+            new FilterOption("19", "39,5"), new FilterOption("4", "40"),
+            new FilterOption("20", "40,5"), new FilterOption("5", "41"),
+            new FilterOption("21", "41,5"), new FilterOption("6", "42"),
+            new FilterOption("22", "42,5"), new FilterOption("7", "43"),
+            new FilterOption("23", "43,5"), new FilterOption("8", "44"),
+            new FilterOption("24", "44,5"), new FilterOption("9", "45"),
+            new FilterOption("25", "45,5"), new FilterOption("10", "46"),
+            new FilterOption("26", "46,5"), new FilterOption("11", "47"),
+            new FilterOption("27", "47,5"), new FilterOption("12", "48"),
+            new FilterOption("28", "48,5"), new FilterOption("13", "49"),
+            new FilterOption("29", "49,5"), new FilterOption("14", "50"));
+
+    private static final List<FilterOption> CLOTHES_CONDITION = List.of(
+            new FilterOption("2", "Новое"), new FilterOption("1", "Б/у"));
+
+    private static final List<FilterOption> WOMEN_CLOTHES_TYPES = List.of(
+            new FilterOption("2", "Джинсы, брюки"), new FilterOption("3", "Верхняя одежда"),
+            new FilterOption("4", "Худи, свитеры, толстовки"), new FilterOption("5", "Майки, топы"),
+            new FilterOption("6", "Костюмы, пиджаки"), new FilterOption("7", "Платья, сарафаны"),
+            new FilterOption("8", "Рубашки"), new FilterOption("9", "Спортивная одежда"),
+            new FilterOption("12", "Комбинезоны"), new FilterOption("15", "Колготки, носки"),
+            new FilterOption("18", "Блузки"));
+
+    private static final List<FilterOption> MEN_CLOTHES_TYPES = List.of(
+            new FilterOption("1", "Джинсы, брюки"), new FilterOption("2", "Верхняя одежда"),
+            new FilterOption("3", "Майки, футболки"), new FilterOption("5", "Рубашки"),
+            new FilterOption("6", "Свитеры, кардиганы"), new FilterOption("7", "Спортивная одежда"),
+            new FilterOption("8", "Шорты"), new FilterOption("9", "Спецодежда"),
+            new FilterOption("10", "Белье"), new FilterOption("11", "Прочая одежда"),
+            new FilterOption("14", "Жилеты"), new FilterOption("17", "Худи, толстовки"));
+
+    private static final List<FilterOption> WOMEN_SHOES_TYPES = List.of(
+            new FilterOption("9", "Кроссовки и кеды"), new FilterOption("2", "Туфли"),
+            new FilterOption("3", "Ботинки и полуботинки"), new FilterOption("4", "Полусапожки"),
+            new FilterOption("5", "Сапоги"), new FilterOption("25", "Ботильоны"),
+            new FilterOption("1", "Босоножки, сандалии"), new FilterOption("7", "Домашняя обувь"),
+            new FilterOption("10", "Танцевальная обувь"), new FilterOption("30", "Пляжная обувь"));
+
+    private static final List<FilterOption> MEN_SHOES_TYPES = List.of(
+            new FilterOption("9", "Кроссовки и кеды"), new FilterOption("2", "Туфли и мокасины"),
+            new FilterOption("3", "Ботинки и полуботинки"), new FilterOption("5", "Сапоги"),
+            new FilterOption("7", "Тапочки, сланцы"), new FilterOption("11", "Спецобувь"));
+
+    private static final List<FilterOption> GEARBOXES = List.of(
+            new FilterOption("1", "Автоматическая"), new FilterOption("2", "Механика"));
+
+    private static final List<FilterOption> ENGINES = List.of(
+            new FilterOption("1", "Бензин"), new FilterOption("2", "Дизель"),
+            new FilterOption("3", "Бензин (пропан-бутан)"));
+
+    private static final List<FilterOption> BODY_TYPES = List.of(
+            new FilterOption("1", "Седан"), new FilterOption("2", "Универсал"),
+            new FilterOption("3", "Хэтчбек"), new FilterOption("4", "Минивэн"),
+            new FilterOption("5", "Внедорожник"), new FilterOption("6", "Купе"),
+            new FilterOption("8", "Микроавтобус"), new FilterOption("12", "Лифтбек"));
+
+    private static final List<FilterOption> DRIVES = List.of(
+            new FilterOption("1", "Передний"), new FilterOption("2", "Задний"),
+            new FilterOption("3", "Полный"));
+
+    private static final List<FilterOption> CARS_CONDITION = List.of(
+            new FilterOption("1", "С пробегом"), new FilterOption("2", "Новый"));
+
+    private static final Map<Integer, List<FilterSpec>> FILTERS_BY_CATEGORY = Map.of(
+            8080, List.of(
+                    new FilterSpec("wcs", "women_clothes_size", "Размер", true, WOMEN_CLOTHES_SIZES),
+                    new FilterSpec("wct", "women_clothes_type", "Тип одежды", false, WOMEN_CLOTHES_TYPES),
+                    new FilterSpec("cnd", "condition", "Состояние", false, CLOTHES_CONDITION)),
+            19010, List.of(
+                    new FilterSpec("mcs", "men_clothes_size", "Размер", true, MEN_CLOTHES_SIZES),
+                    new FilterSpec("mct", "men_clothes_type", "Тип одежды", false, MEN_CLOTHES_TYPES),
+                    new FilterSpec("cnd", "condition", "Состояние", false, CLOTHES_CONDITION)),
+            8100, List.of(
+                    new FilterSpec("wss", "women_shoes_size", "Размер обуви", true, WOMEN_SHOES_SIZES),
+                    new FilterSpec("wste", "women_shoes_type", "Тип обуви", false, WOMEN_SHOES_TYPES),
+                    new FilterSpec("cnd", "condition", "Состояние", false, CLOTHES_CONDITION)),
+            19020, List.of(
+                    new FilterSpec("mss", "men_shoes_size", "Размер обуви", true, MEN_SHOES_SIZES),
+                    new FilterSpec("mst", "men_shoes_type", "Тип обуви", false, MEN_SHOES_TYPES),
+                    new FilterSpec("cnd", "condition", "Состояние", false, CLOTHES_CONDITION)),
+            2010, List.of(
+                    new FilterSpec("crg", "cars_gearbox", "Коробка передач", false, GEARBOXES),
+                    new FilterSpec("cre", "cars_engine", "Двигатель", false, ENGINES),
+                    new FilterSpec("crt", "cars_type", "Тип кузова", false, BODY_TYPES),
+                    new FilterSpec("crd", "cars_drive", "Привод", false, DRIVES),
+                    new FilterSpec("cnd", "condition", "Состояние", false, CARS_CONDITION)),
+            12140, List.of(new FilterSpec("cnd", "condition", "Состояние", false, CLOTHES_CONDITION)),
+            12150, List.of(new FilterSpec("cnd", "condition", "Состояние", false, CLOTHES_CONDITION))
+    );
+
+    /** Категории, для которых дополнительно спрашиваем год и пробег. */
+    public static final int CARS_CATEGORY = 2010;
+
     public static final City WHOLE_COUNTRY = new City(null, null, "Вся Беларусь", "Беларусь");
 
     private static final List<City> CITIES = List.of(
             new City(null, 7, "Минск", "Минск"),
+            new City(22, 7, "Центральный", "Минск"),
+            new City(23, 7, "Советский", "Минск"),
+            new City(24, 7, "Первомайский", "Минск"),
+            new City(25, 7, "Партизанский", "Минск"),
+            new City(26, 7, "Заводской", "Минск"),
+            new City(27, 7, "Ленинский", "Минск"),
+            new City(28, 7, "Октябрьский", "Минск"),
+            new City(29, 7, "Московский", "Минск"),
+            new City(30, 7, "Фрунзенский", "Минск"),
             new City(1, 1, "Брест", "Брестская область"),
             new City(37, 1, "Барановичи", "Брестская область"),
             new City(4, 1, "Пинск", "Брестская область"),
@@ -147,12 +303,12 @@ public final class KufarCatalog {
             new City(47, 6, "Поставы", "Витебская область")
     );
 
-    /** Города на первой клавиатуре — только самые крупные. */
     private static final List<String> POPULAR = List.of(
             "Минск", "Гомель", "Гродно", "Брест", "Могилёв", "Витебск", "Бобруйск", "Барановичи");
 
     private static final Map<Integer, Category> CATEGORY_BY_ID = new LinkedHashMap<>();
     private static final Map<Integer, City> CITY_BY_AREA = new LinkedHashMap<>();
+    private static final Map<String, FilterSpec> SPECS_BY_CODE = new LinkedHashMap<>();
 
     static {
         for (CategoryGroup group : GROUPS) {
@@ -163,6 +319,11 @@ public final class KufarCatalog {
         for (City city : CITIES) {
             if (city.areaId() != null) {
                 CITY_BY_AREA.put(city.areaId(), city);
+            }
+        }
+        for (List<FilterSpec> specs : FILTERS_BY_CATEGORY.values()) {
+            for (FilterSpec spec : specs) {
+                SPECS_BY_CODE.putIfAbsent(spec.code(), spec);
             }
         }
     }
@@ -184,6 +345,51 @@ public final class KufarCatalog {
 
     public static String categoryName(Integer id) {
         return category(id).map(Category::name).orElse(id == null ? "Любая категория" : "Категория " + id);
+    }
+
+    /** Фильтры, которые имеет смысл предложить для категории. */
+    public static List<FilterSpec> filtersFor(Integer categoryId) {
+        if (categoryId == null) {
+            return List.of();
+        }
+        return FILTERS_BY_CATEGORY.getOrDefault(categoryId, List.of());
+    }
+
+    public static Optional<FilterSpec> specByCode(String code) {
+        return code == null ? Optional.empty() : Optional.ofNullable(SPECS_BY_CODE.get(code));
+    }
+
+    /** Подпись варианта по коду фильтра и id: "44 (S)", "Автоматическая" и т.п. */
+    public static String optionLabel(String code, String optionId) {
+        return specByCode(code)
+                .flatMap(spec -> spec.options().stream()
+                        .filter(option -> option.id().equals(optionId))
+                        .findFirst())
+                .map(FilterOption::label)
+                .orElse(optionId);
+    }
+
+    /**
+     * Человекочитаемое описание выбранных фильтров (для карточки подписки и сводки).
+     * Пример: {"wcs":["3","4"],"cnd":["2"]} → "Размер: 44 (S), 46 (M); Состояние: Новое"
+     */
+    public static String describeFilters(Map<String, List<String>> filters) {
+        if (filters == null || filters.isEmpty()) {
+            return "";
+        }
+        List<String> parts = new ArrayList<>();
+        for (Map.Entry<String, List<String>> entry : filters.entrySet()) {
+            if (entry.getValue() == null || entry.getValue().isEmpty()) {
+                continue;
+            }
+            String title = specByCode(entry.getKey()).map(FilterSpec::title).orElse(entry.getKey());
+            List<String> labels = new ArrayList<>();
+            for (String id : entry.getValue()) {
+                labels.add(optionLabel(entry.getKey(), id));
+            }
+            parts.add(title + ": " + String.join(", ", labels));
+        }
+        return String.join("; ", parts);
     }
 
     public static List<City> cities() {

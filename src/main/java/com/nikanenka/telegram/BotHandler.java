@@ -1,12 +1,11 @@
 package com.nikanenka.telegram;
 
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
 import com.nikanenka.antidetect.KufarHttpClient;
 import com.nikanenka.config.AppProperties;
 import com.nikanenka.domain.ChatState;
 import com.nikanenka.domain.ChatStateRepository;
 import com.nikanenka.domain.Subscription;
+import com.nikanenka.kufar.FilterParams;
 import com.nikanenka.kufar.KufarAd;
 import com.nikanenka.kufar.KufarApiClient;
 import com.nikanenka.kufar.KufarCatalog;
@@ -17,14 +16,24 @@ import com.nikanenka.service.SubscriptionService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Вся логика общения с пользователем: команды и пошаговый мастер подписки.
+ *
+ * Мастер динамический: набор шагов зависит от категории. Для одежды и обуви
+ * спрашиваем размер (мультивыбор), для авто — коробку/двигатель/кузов/привод,
+ * год и пробег, для остальных категорий сразу переходим к цене.
  */
 @Component
 public class BotHandler {
@@ -34,6 +43,8 @@ public class BotHandler {
     private static final String STEP_IDLE = "IDLE";
     private static final String STEP_GROUP = "CATEGORY_GROUP";
     private static final String STEP_LEAF = "CATEGORY_LEAF";
+    private static final String STEP_FILTER = "FILTER";
+    private static final String STEP_YEAR_MILEAGE = "YEAR_MILEAGE";
     private static final String STEP_PRICE = "PRICE";
     private static final String STEP_CITY = "CITY";
     private static final String STEP_CITY_MANUAL = "CITY_MANUAL";
@@ -71,6 +82,11 @@ public class BotHandler {
     public static class Draft {
         public Integer categoryId;
         public String categoryName;
+        public Map<String, List<String>> filters = new LinkedHashMap<>();
+        public int filterIndex;
+        public Integer yearFrom;
+        public Integer yearTo;
+        public Long mileageMax;
         public Long priceMin;
         public Long priceMax;
         public Integer regionId;
@@ -100,6 +116,9 @@ public class BotHandler {
         }
         ChatState state = state(chatId);
         switch (state.getStep()) {
+            case STEP_FILTER -> telegram.sendMessage(chatId,
+                    "Выберите вариант кнопками выше или нажмите «Пропустить».", null);
+            case STEP_YEAR_MILEAGE -> applyYearMileage(chatId, text);
             case STEP_PRICE -> applyPrice(chatId, text);
             case STEP_CITY_MANUAL -> applyCityName(chatId, text);
             case STEP_WORDS -> applyWords(chatId, text);
@@ -113,19 +132,32 @@ public class BotHandler {
     private void handleCallback(JsonNode callback) {
         String data = callback.path("data").asText("");
         String callbackId = callback.path("id").asText();
-        long chatId = callback.path("message").path("chat").path("id").asLong();
+        JsonNode message = callback.path("message");
+        long chatId = message.path("chat").path("id").asLong();
+        long messageId = message.path("message_id").asLong();
         telegram.answerCallback(callbackId, null);
 
         if (data.equals("new")) {
             startWizard(chatId);
         } else if (data.equals("list")) {
             listSubscriptions(chatId);
-        } else if (data.startsWith("g:")) {
-            showGroup(chatId, parseInt(data.substring(2), 0));
         } else if (data.equals("back:groups")) {
             showGroups(chatId);
+        } else if (data.startsWith("g:")) {
+            showGroup(chatId, parseInt(data.substring(2), 0));
         } else if (data.startsWith("c:")) {
             pickCategory(chatId, parseInt(data.substring(2), -1));
+        } else if (data.equals("fnext")) {
+            nextFilter(chatId, messageId, false);
+        } else if (data.equals("fany")) {
+            clearCurrentFilter(chatId);
+            nextFilter(chatId, messageId, false);
+        } else if (data.equals("fall")) {
+            nextFilter(chatId, messageId, true);
+        } else if (data.startsWith("f:")) {
+            toggleFilter(chatId, data.substring(2), messageId);
+        } else if (data.equals("skip:year")) {
+            applyYearMileage(chatId, "-");
         } else if (data.equals("skip:price")) {
             Draft draft = draft(chatId);
             draft.priceMin = null;
@@ -176,12 +208,17 @@ public class BotHandler {
                 
                 Слежу за новыми объявлениями на kufar.by и присылаю их сюда — с фото, ценой и ссылкой.
                 
+                <b>Фильтры</b>
+                • категория, цена, город
+                • одежда и обувь — <b>размер</b> (можно несколько)
+                • авто — коробка, двигатель, кузов, привод, год, пробег
+                • ключевые слова и слова-исключения
+                
                 <b>Команды</b>
-                /new — новая подписка (категория → цена → город → слова)
-                /list — мои подписки: пауза, удаление, тест
+                /new — новая подписка
+                /list — мои подписки: пауза, тест, удаление
                 /stats — состояние и статистика запросов
                 /id — ваш chat id
-                /help — эта справка
                 """;
         InlineKeyboard keyboard = InlineKeyboard.create()
                 .row(InlineKeyboard.Button.callback("➕ Новая подписка", "new"))
@@ -189,7 +226,7 @@ public class BotHandler {
         telegram.sendMessage(chatId, text, keyboard);
     }
 
-    // ---------------------------------------------------------------- wizard
+    // ---------------------------------------------------------------- категория
 
     private void startWizard(long chatId) {
         saveState(chatId, STEP_GROUP, new Draft());
@@ -211,7 +248,7 @@ public class BotHandler {
             keyboard.row(row);
         }
         keyboard.row(InlineKeyboard.Button.callback("✖️ Отмена", "cancel"));
-        telegram.sendMessage(chatId, "1/4. Выберите <b>категорию</b>:", keyboard);
+        telegram.sendMessage(chatId, "1. Выберите <b>категорию</b>:", keyboard);
     }
 
     private void showGroup(long chatId, int groupIndex) {
@@ -244,12 +281,214 @@ public class BotHandler {
         Draft draft = draft(chatId);
         draft.categoryId = categoryId;
         draft.categoryName = KufarCatalog.categoryName(categoryId);
-        saveState(chatId, STEP_PRICE, draft);
+        draft.filters = new LinkedHashMap<>();
+        draft.filterIndex = 0;
+        saveState(chatId, STEP_FILTER, draft);
+        showFilter(chatId, 0);
+    }
 
+    // ---------------------------------------------------------------- фильтры
+
+    private List<KufarCatalog.FilterSpec> specs(Draft draft) {
+        return KufarCatalog.filtersFor(draft.categoryId);
+    }
+
+    private void showFilter(long chatId, long messageId) {
+        Draft draft = draft(chatId);
+        List<KufarCatalog.FilterSpec> specs = specs(draft);
+        if (draft.filterIndex >= specs.size()) {
+            afterFilters(chatId);
+            return;
+        }
+        KufarCatalog.FilterSpec spec = specs.get(draft.filterIndex);
+        List<String> selected = draft.filters.getOrDefault(spec.code(), List.of());
+
+        String text = "<b>" + spec.title() + "</b> (" + (draft.filterIndex + 1) + "/" + specs.size() + ")\n"
+                + (spec.multi()
+                ? "Можно выбрать несколько — нажимайте варианты, затем «Готово»."
+                : "Выберите один вариант.")
+                + (selected.isEmpty() ? "" : "\n\nВыбрано: <b>" + AdFormatter.escape(selectedText(spec, selected)) + "</b>");
+
+        InlineKeyboard keyboard = InlineKeyboard.create();
+        int perRow = spec.options().size() > 12 ? 5 : 4;
+        List<InlineKeyboard.Button> row = new ArrayList<>();
+        for (KufarCatalog.FilterOption option : spec.options()) {
+            boolean on = selected.contains(option.id());
+            row.add(InlineKeyboard.Button.callback((on ? "✅ " : "") + option.label(), "f:" + option.id()));
+            if (row.size() == perRow) {
+                keyboard.row(row);
+                row = new ArrayList<>();
+            }
+        }
+        if (!row.isEmpty()) {
+            keyboard.row(row);
+        }
+        if (spec.multi() && !selected.isEmpty()) {
+            keyboard.row(InlineKeyboard.Button.callback("✔️ Готово", "fnext"));
+        }
+        if (!selected.isEmpty()) {
+            keyboard.row(InlineKeyboard.Button.callback("Сбросить выбор", "fany"));
+        }
+        keyboard.row(InlineKeyboard.Button.callback("Пропустить остальные фильтры", "fall"))
+                .row(InlineKeyboard.Button.callback("✖️ Отмена", "cancel"));
+
+        if (messageId > 0 && telegram.editMessageText(chatId, messageId, text, keyboard)) {
+            return;
+        }
+        telegram.sendMessage(chatId, text, keyboard);
+    }
+
+    private String selectedText(KufarCatalog.FilterSpec spec, List<String> selected) {
+        List<String> labels = new ArrayList<>();
+        for (String id : selected) {
+            labels.add(KufarCatalog.optionLabel(spec.code(), id));
+        }
+        return String.join(", ", labels);
+    }
+
+    private void toggleFilter(long chatId, String optionId, long messageId) {
+        Draft draft = draft(chatId);
+        List<KufarCatalog.FilterSpec> specs = specs(draft);
+        if (draft.filterIndex >= specs.size()) {
+            return;
+        }
+        KufarCatalog.FilterSpec spec = specs.get(draft.filterIndex);
+        Set<String> selected = new LinkedHashSet<>(draft.filters.getOrDefault(spec.code(), List.of()));
+
+        if (spec.multi()) {
+            if (!selected.remove(optionId)) {
+                selected.add(optionId);
+            }
+        } else {
+            selected.clear();
+            selected.add(optionId);
+        }
+        if (selected.isEmpty()) {
+            draft.filters.remove(spec.code());
+        } else {
+            draft.filters.put(spec.code(), new ArrayList<>(selected));
+        }
+        saveState(chatId, STEP_FILTER, draft);
+
+        if (!spec.multi()) {
+            draft.filterIndex++;
+            saveState(chatId, STEP_FILTER, draft);
+            if (messageId > 0) {
+                telegram.editMessageText(chatId, messageId,
+                        "✅ <b>" + spec.title() + ":</b> " + AdFormatter.escape(KufarCatalog.optionLabel(spec.code(), optionId)),
+                        null);
+            }
+            showFilter(chatId, 0);
+            return;
+        }
+        showFilter(chatId, messageId);
+    }
+
+    private void clearCurrentFilter(long chatId) {
+        Draft draft = draft(chatId);
+        List<KufarCatalog.FilterSpec> specs = specs(draft);
+        if (draft.filterIndex < specs.size()) {
+            draft.filters.remove(specs.get(draft.filterIndex).code());
+            saveState(chatId, STEP_FILTER, draft);
+        }
+    }
+
+    private void nextFilter(long chatId, long messageId, boolean skipAll) {
+        Draft draft = draft(chatId);
+        List<KufarCatalog.FilterSpec> specs = specs(draft);
+        if (skipAll) {
+            draft.filterIndex = specs.size();
+        } else {
+            draft.filterIndex++;
+        }
+        saveState(chatId, STEP_FILTER, draft);
+
+        if (messageId > 0) {
+            String summary = draft.filters.isEmpty()
+                    ? "Фильтры пропущены"
+                    : "✅ Фильтры: " + AdFormatter.escape(KufarCatalog.describeFilters(draft.filters));
+            telegram.editMessageText(chatId, messageId, summary, null);
+        }
+        if (draft.filterIndex >= specs.size()) {
+            afterFilters(chatId);
+        } else {
+            showFilter(chatId, 0);
+        }
+    }
+
+    private void afterFilters(long chatId) {
+        Draft draft = draft(chatId);
+        if (draft.categoryId != null && draft.categoryId == KufarCatalog.CARS_CATEGORY) {
+            saveState(chatId, STEP_YEAR_MILEAGE, draft);
+            InlineKeyboard keyboard = InlineKeyboard.create()
+                    .row(InlineKeyboard.Button.callback("Пропустить", "skip:year"))
+                    .row(InlineKeyboard.Button.callback("✖️ Отмена", "cancel"));
+            telegram.sendMessage(chatId,
+                    "<b>Год и пробег</b>\n\n"
+                            + "Введите в одном сообщении, например:\n"
+                            + "<code>2015-2020 150000</code> — год от-до и пробег до 150 000 км\n"
+                            + "<code>2017</code> — только год\n"
+                            + "<code>120000</code> — только пробег до\n"
+                            + "<code>-</code> — пропустить", keyboard);
+            return;
+        }
+        saveState(chatId, STEP_PRICE, draft);
+        askPrice(chatId);
+    }
+
+    private void applyYearMileage(long chatId, String text) {
+        Draft draft = draft(chatId);
+        String raw = text.trim();
+        if (raw.equals("-") || raw.isEmpty()) {
+            draft.yearFrom = null;
+            draft.yearTo = null;
+            draft.mileageMax = null;
+        } else {
+            Integer yearFrom = null;
+            Integer yearTo = null;
+            Long mileage = null;
+            for (String token : raw.split("[,\\s]+")) {
+                if (token.isBlank()) {
+                    continue;
+                }
+                if (token.matches("\\d{4}\\s*-\\s*\\d{4}")) {
+                    String[] parts = token.split("-");
+                    yearFrom = parseInt(parts[0].trim(), -1);
+                    yearTo = parseInt(parts[1].trim(), -1);
+                } else if (token.matches("\\d{4}") && parseInt(token, 0) >= 1950 && parseInt(token, 0) <= 2030) {
+                    yearFrom = parseInt(token, -1);
+                    yearTo = yearFrom;
+                } else if (token.matches("\\d{1,7}")) {
+                    long value = parseLong(token, -1);
+                    if (value >= 1000) {
+                        mileage = value;
+                    }
+                }
+            }
+            if (yearFrom == null && yearTo == null && mileage == null) {
+                telegram.sendMessage(chatId, "Не разобрал. Примеры: <code>2015-2020</code>, "
+                        + "<code>2017</code>, <code>150000</code>, <code>2015-2020 150000</code>, <code>-</code>", null);
+                return;
+            }
+            if (yearFrom != null && yearFrom > 0) {
+                draft.yearFrom = yearFrom;
+            }
+            if (yearTo != null && yearTo > 0) {
+                draft.yearTo = yearTo;
+            }
+            draft.mileageMax = mileage;
+        }
+        saveState(chatId, STEP_PRICE, draft);
+        askPrice(chatId);
+    }
+
+    // ---------------------------------------------------------------- цена
+
+    private void askPrice(long chatId) {
         InlineKeyboard keyboard = InlineKeyboard.create()
                 .row(InlineKeyboard.Button.callback("Пропустить", "skip:price"))
                 .row(InlineKeyboard.Button.callback("✖️ Отмена", "cancel"));
-        telegram.sendMessage(chatId, "2/4. Введите <b>цену</b> в BYN:\n"
+        telegram.sendMessage(chatId, "<b>Цена</b> в BYN:\n"
                 + "• <code>100-500</code> — диапазон\n"
                 + "• <code>от 300</code> / <code>до 1000</code>\n"
                 + "• <code>500</code> — до 500\n"
@@ -298,6 +537,8 @@ public class BotHandler {
         askCity(chatId);
     }
 
+    // ---------------------------------------------------------------- город
+
     private void askCity(long chatId) {
         InlineKeyboard keyboard = InlineKeyboard.create()
                 .row(InlineKeyboard.Button.callback("🇧🇾 Вся Беларусь", "loc:all"));
@@ -318,7 +559,7 @@ public class BotHandler {
         }
         keyboard.row(InlineKeyboard.Button.callback("✏️ Другой город", "loc:manual"))
                 .row(InlineKeyboard.Button.callback("✖️ Отмена", "cancel"));
-        telegram.sendMessage(chatId, "3/4. Выберите <b>город</b>:", keyboard);
+        telegram.sendMessage(chatId, "<b>Город</b>:", keyboard);
     }
 
     private void pickLocation(long chatId, String payload) {
@@ -366,11 +607,13 @@ public class BotHandler {
         askWords(chatId);
     }
 
+    // ---------------------------------------------------------------- слова
+
     private void askWords(long chatId) {
         InlineKeyboard keyboard = InlineKeyboard.create()
                 .row(InlineKeyboard.Button.callback("Без ключевых слов", "skip:words"))
                 .row(InlineKeyboard.Button.callback("✖️ Отмена", "cancel"));
-        telegram.sendMessage(chatId, "4/4. <b>Ключевые слова</b> (необязательно).\n\n"
+        telegram.sendMessage(chatId, "<b>Ключевые слова</b> (необязательно).\n\n"
                 + "Все слова должны встречаться в объявлении. Исключения — после <code>|</code>:\n"
                 + "<code>iphone 13 | битый, ремонт</code>\n\n"
                 + "Отправьте <code>-</code>, чтобы искать без слов.", keyboard);
@@ -395,26 +638,72 @@ public class BotHandler {
         showSummary(chatId, draft);
     }
 
+    // ---------------------------------------------------------------- сводка
+
     private void showSummary(long chatId, Draft draft) {
-        StringBuilder sb = new StringBuilder("Проверьте подписку:\n\n");
-        sb.append("🗂 Категория: <b>").append(AdFormatter.escape(
-                draft.categoryName == null ? "Любая" : draft.categoryName)).append("</b>\n");
-        sb.append("💰 Цена: <b>").append(priceText(draft.priceMin, draft.priceMax)).append("</b>\n");
-        sb.append("📍 Город: <b>").append(AdFormatter.escape(
-                draft.cityName == null ? "Вся Беларусь" : draft.cityName)).append("</b>\n");
-        if (draft.includeWords != null) {
-            sb.append("🔎 Слова: <b>").append(AdFormatter.escape(draft.includeWords)).append("</b>\n");
-        }
-        if (draft.excludeWords != null) {
-            sb.append("🚫 Исключить: <b>").append(AdFormatter.escape(draft.excludeWords)).append("</b>\n");
-        }
-        sb.append("\n⏱ Проверка каждые ")
-                .append(properties.getPoll().getDefaultIntervalSeconds() / 60).append(" мин.");
+        String text = "Проверьте подписку:\n\n" + describe(
+                draft.categoryName,
+                draft.filters,
+                draft.yearFrom,
+                draft.yearTo,
+                draft.mileageMax,
+                draft.priceMin,
+                draft.priceMax,
+                draft.cityName,
+                draft.includeWords,
+                draft.excludeWords)
+                + "\n⏱ Проверка каждые " + (properties.getPoll().getDefaultIntervalSeconds() / 60) + " мин.";
 
         InlineKeyboard keyboard = InlineKeyboard.create()
                 .row(InlineKeyboard.Button.callback("✅ Сохранить", "save"),
                         InlineKeyboard.Button.callback("✖️ Отмена", "cancel"));
-        telegram.sendMessage(chatId, sb.toString(), keyboard);
+        telegram.sendMessage(chatId, text, keyboard);
+    }
+
+    private String describe(String categoryName,
+                            Map<String, List<String>> filters,
+                            Integer yearFrom,
+                            Integer yearTo,
+                            Long mileageMax,
+                            Long priceMin,
+                            Long priceMax,
+                            String cityName,
+                            String includeWords,
+                            String excludeWords) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("🗂 Категория: <b>").append(AdFormatter.escape(
+                categoryName == null ? "Любая" : categoryName)).append("</b>\n");
+        String filtersText = KufarCatalog.describeFilters(filters);
+        if (!filtersText.isBlank()) {
+            sb.append("🎛 ").append(AdFormatter.escape(filtersText)).append('\n');
+        }
+        String yearText = yearText(yearFrom, yearTo);
+        if (!yearText.isBlank()) {
+            sb.append("📅 Год: <b>").append(yearText).append("</b>\n");
+        }
+        if (mileageMax != null) {
+            sb.append("🛣 Пробег до: <b>").append(mileageMax).append(" км</b>\n");
+        }
+        sb.append("💰 Цена: <b>").append(priceText(priceMin, priceMax)).append("</b>\n");
+        sb.append("📍 Город: <b>").append(AdFormatter.escape(
+                cityName == null ? "Вся Беларусь" : cityName)).append("</b>\n");
+        if (includeWords != null) {
+            sb.append("🔎 Слова: <b>").append(AdFormatter.escape(includeWords)).append("</b>\n");
+        }
+        if (excludeWords != null) {
+            sb.append("🚫 Исключить: <b>").append(AdFormatter.escape(excludeWords)).append("</b>\n");
+        }
+        return sb.toString();
+    }
+
+    private String yearText(Integer from, Integer to) {
+        if (from == null && to == null) {
+            return "";
+        }
+        if (from != null && to != null && from.equals(to)) {
+            return String.valueOf(from);
+        }
+        return (from == null ? "…" : from) + " – " + (to == null ? "…" : to);
     }
 
     private String priceText(Long min, Long max) {
@@ -437,7 +726,8 @@ public class BotHandler {
         String name = buildName(draft);
         Subscription subscription = subscriptions.create(chatId, name, draft.categoryId,
                 draft.priceMin, draft.priceMax, draft.regionId, draft.areaId, draft.cityName,
-                draft.query, draft.includeWords, draft.excludeWords);
+                draft.query, draft.includeWords, draft.excludeWords,
+                draft.filters, draft.yearFrom, draft.yearTo, draft.mileageMax);
         reset(chatId);
         telegram.sendMessage(chatId, "✅ Подписка <b>#" + subscription.getId() + " " + AdFormatter.escape(name)
                 + "</b> создана.\nСейчас запомню текущую выдачу, а дальше буду присылать только новые объявления.\n\n"
@@ -446,6 +736,13 @@ public class BotHandler {
 
     private String buildName(Draft draft) {
         StringBuilder name = new StringBuilder(draft.categoryName == null ? "Подписка" : draft.categoryName);
+        String filtersText = KufarCatalog.describeFilters(draft.filters);
+        if (filtersText.isBlank() && draft.yearFrom != null) {
+            filtersText = "с " + draft.yearFrom;
+        }
+        if (!filtersText.isBlank()) {
+            name.append(" · ").append(filtersText);
+        }
         if (draft.cityName != null) {
             name.append(" · ").append(draft.cityName);
         }
@@ -456,7 +753,7 @@ public class BotHandler {
         return result.length() > 80 ? result.substring(0, 80) : result;
     }
 
-    // ---------------------------------------------------------------- list
+    // ---------------------------------------------------------------- список
 
     private void listSubscriptions(long chatId) {
         List<Subscription> list = subscriptions.byChat(chatId);
@@ -481,13 +778,11 @@ public class BotHandler {
         StringBuilder sb = new StringBuilder();
         sb.append(s.isEnabled() ? "🔔" : "🔕").append(" <b>#").append(s.getId()).append(" ")
                 .append(AdFormatter.escape(s.getName())).append("</b>\n");
-        sb.append("🗂 ").append(AdFormatter.escape(KufarCatalog.categoryName(s.getCategoryId()))).append('\n');
-        sb.append("💰 ").append(priceText(s.getPriceMin(), s.getPriceMax())).append('\n');
-        sb.append("📍 ").append(AdFormatter.escape(
-                s.getCityName() == null || s.getCityName().isBlank() ? "Вся Беларусь" : s.getCityName())).append('\n');
-        if (s.getExcludeWords() != null) {
-            sb.append("🚫 ").append(AdFormatter.escape(s.getExcludeWords())).append('\n');
-        }
+        sb.append(describe(KufarCatalog.categoryName(s.getCategoryId()),
+                FilterParams.decode(s.getFilters()),
+                s.getYearFrom(), s.getYearTo(), s.getMileageMax(),
+                s.getPriceMin(), s.getPriceMax(),
+                s.getCityName(), s.getIncludeWords(), s.getExcludeWords()));
         sb.append("📊 Уведомлений: ").append(s.getNotifiedCount());
         if (s.getLastCheckedAt() != null) {
             sb.append(" · проверено ").append(AdFormatter.ago(s.getLastCheckedAt()));
@@ -499,7 +794,7 @@ public class BotHandler {
         if (id <= 0) {
             return;
         }
-        boolean enabled = subscriptions.toggle(id, chatId);
+        subscriptions.toggle(id, chatId);
         listSubscriptions(chatId);
     }
 
@@ -518,11 +813,10 @@ public class BotHandler {
             telegram.sendMessage(chatId, "Подписка не найдена.", null);
             return;
         }
-        Subscription subscription = found.get();
-        SearchCriteria criteria = new SearchCriteria(subscription.getCategoryId(), subscription.getQuery(),
-                subscription.getPriceMin(), subscription.getPriceMax(), subscription.getRegionId(),
-                subscription.getAreaId(), 5);
-        List<KufarAd> ads = apiClient.search(criteria);
+        SearchCriteria criteria = subscriptions.criteria(found.get());
+        List<KufarAd> ads = apiClient.search(new SearchCriteria(criteria.categoryId(), criteria.query(),
+                criteria.priceMin(), criteria.priceMax(), criteria.regionId(), criteria.areaId(), 5,
+                criteria.extraParams()));
         if (ads.isEmpty()) {
             telegram.sendMessage(chatId, "Сейчас выдача пуста или kufar не ответил. "
                     + "Проверьте /stats — если там идут блокировки, подождите.", null);
@@ -552,7 +846,7 @@ public class BotHandler {
         telegram.sendMessage(chatId, text, null);
     }
 
-    // ---------------------------------------------------------------- state
+    // ---------------------------------------------------------------- состояние
 
     private ChatState state(long chatId) {
         return states.findById(chatId).orElseGet(() -> {
@@ -567,7 +861,12 @@ public class BotHandler {
     private Draft draft(long chatId) {
         ChatState state = state(chatId);
         try {
-            return mapper.readValue(state.getPayload(), Draft.class);
+            Draft parsed = mapper.readValue(state.getPayload(), Draft.class);
+            // Старые состояния в БД придут без поля filters — без этого будет NPE.
+            if (parsed.filters == null) {
+                parsed.filters = new LinkedHashMap<>();
+            }
+            return parsed;
         } catch (Exception e) {
             return new Draft();
         }

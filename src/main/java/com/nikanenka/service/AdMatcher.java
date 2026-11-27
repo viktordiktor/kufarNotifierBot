@@ -1,20 +1,26 @@
 package com.nikanenka.service;
 
 import com.nikanenka.domain.Subscription;
+import com.nikanenka.kufar.FilterParams;
 import com.nikanenka.kufar.KufarAd;
+import com.nikanenka.kufar.KufarCatalog;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
  * Клиентские фильтры поверх серверных.
  *
- * Зачем нужны оба уровня: kufar фильтрует по категории/цене/городу на своей стороне
- * (экономим трафик и не выглядим парсером), а слова проверяем сами — серверный
- * полнотекст может находить слова в неожиданных местах, а исключения он не умеет вовсе.
+ * Зачем нужны оба уровня: kufar фильтрует по категории/цене/городу/размеру/коробке
+ * на своей стороне (экономим трафик и не выглядим парсером), а то, чего он не умеет —
+ * диапазон года, максимальный пробег, слова и исключения — доверяем сами.
+ *
+ * Принцип: если в объявлении параметра нет, мы не отбрасываем его (сервер уже отфильтровал),
+ * иначе легко потерять валидные объявления из-за расхождений в разметке.
  */
 @Component
 public class AdMatcher {
@@ -22,8 +28,7 @@ public class AdMatcher {
     public boolean matches(Subscription subscription, KufarAd ad) {
         String text = ad.searchableText();
 
-        List<String> include = tokenize(subscription.getIncludeWords());
-        for (String token : include) {
+        for (String token : tokenize(subscription.getIncludeWords())) {
             if (!text.contains(token)) {
                 return false;
             }
@@ -33,7 +38,7 @@ public class AdMatcher {
                 return false;
             }
         }
-        return priceOk(subscription, ad);
+        return priceOk(subscription, ad) && attributesOk(subscription, ad) && yearOk(subscription, ad);
     }
 
     private boolean priceOk(Subscription subscription, KufarAd ad) {
@@ -50,6 +55,73 @@ public class AdMatcher {
             return false;
         }
         return max == null || rubles <= max;
+    }
+
+    /** Размеры/состояние/коробка: страховка поверх серверного фильтра. */
+    private boolean attributesOk(Subscription subscription, KufarAd ad) {
+        Map<String, List<String>> filters = FilterParams.decode(subscription.getFilters());
+        if (filters.isEmpty()) {
+            return true;
+        }
+        for (Map.Entry<String, List<String>> entry : filters.entrySet()) {
+            KufarCatalog.FilterSpec spec = KufarCatalog.specByCode(entry.getKey()).orElse(null);
+            if (spec == null) {
+                continue;
+            }
+            String actual = ad.attribute(spec.paramName());
+            if (actual.isBlank()) {
+                continue;
+            }
+            Set<String> actualValues = splitValues(actual);
+            boolean matched = false;
+            for (String id : entry.getValue()) {
+                String expected = KufarCatalog.optionLabel(entry.getKey(), id);
+                if (actualValues.contains(expected)) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Диапазон года и максимальный пробег — только у нас. */
+    private boolean yearOk(Subscription subscription, KufarAd ad) {
+        Integer yearFrom = subscription.getYearFrom();
+        Integer yearTo = subscription.getYearTo();
+        if (yearFrom != null || yearTo != null) {
+            Integer year = ad.intAttribute("regdate");
+            if (year != null) {
+                if (yearFrom != null && year < yearFrom) {
+                    return false;
+                }
+                if (yearTo != null && year > yearTo) {
+                    return false;
+                }
+            }
+        }
+        Long mileageMax = subscription.getMileageMax();
+        if (mileageMax != null && mileageMax > 0) {
+            Long mileage = ad.longAttribute("mileage");
+            if (mileage != null && mileage > mileageMax) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private Set<String> splitValues(String raw) {
+        Set<String> values = new LinkedHashSet<>();
+        for (String part : raw.split(",")) {
+            String value = part.trim();
+            if (!value.isEmpty()) {
+                values.add(value);
+            }
+        }
+        return values;
     }
 
     /** Разбивает строку слов в набор уникальных токенов в нижнем регистре. */

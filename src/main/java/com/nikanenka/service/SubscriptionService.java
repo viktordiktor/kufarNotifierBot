@@ -4,12 +4,14 @@ import com.nikanenka.config.AppProperties;
 import com.nikanenka.domain.SeenAdRepository;
 import com.nikanenka.domain.Subscription;
 import com.nikanenka.domain.SubscriptionRepository;
+import com.nikanenka.kufar.FilterParams;
 import com.nikanenka.kufar.SearchCriteria;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 @Service
@@ -29,6 +31,7 @@ public class SubscriptionService {
 
     /** Превращает подписку в параметры запроса к API kufar. */
     public SearchCriteria criteria(Subscription subscription) {
+        Map<String, List<String>> filters = FilterParams.decode(subscription.getFilters());
         return new SearchCriteria(
                 subscription.getCategoryId(),
                 subscription.getQuery(),
@@ -36,13 +39,26 @@ public class SubscriptionService {
                 subscription.getPriceMax(),
                 subscription.getRegionId(),
                 subscription.getAreaId(),
-                properties.getPoll().getPageSize());
+                properties.getPoll().getPageSize(),
+                filters);
     }
 
     @Transactional
-    public Subscription create(long chatId, String name, Integer categoryId, Long priceMin, Long priceMax,
-                               Integer regionId, Integer areaId, String cityName, String query,
-                               String includeWords, String excludeWords) {
+    public Subscription create(long chatId,
+                               String name,
+                               Integer categoryId,
+                               Long priceMin,
+                               Long priceMax,
+                               Integer regionId,
+                               Integer areaId,
+                               String cityName,
+                               String query,
+                               String includeWords,
+                               String excludeWords,
+                               Map<String, List<String>> filters,
+                               Integer yearFrom,
+                               Integer yearTo,
+                               Long mileageMax) {
         Subscription subscription = new Subscription();
         subscription.setChatId(chatId);
         subscription.setName(name == null || name.isBlank() ? "Подписка" : name);
@@ -55,6 +71,10 @@ public class SubscriptionService {
         subscription.setQuery(query);
         subscription.setIncludeWords(includeWords);
         subscription.setExcludeWords(excludeWords);
+        subscription.setFilters(FilterParams.encode(filters));
+        subscription.setYearFrom(yearFrom);
+        subscription.setYearTo(yearTo);
+        subscription.setMileageMax(mileageMax);
         subscription.setIntervalSeconds(properties.getPoll().getDefaultIntervalSeconds());
         subscription.setCreatedAt(Instant.now());
         subscription.setBaselineDone(false);

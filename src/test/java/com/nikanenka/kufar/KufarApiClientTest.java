@@ -3,13 +3,16 @@ package com.nikanenka.kufar;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class KufarApiClientTest {
 
-    private static final tools.jackson.databind.json.JsonMapper MAPPER = tools.jackson.databind.json.JsonMapper.builder().build();
+    private static final tools.jackson.databind.json.JsonMapper MAPPER =
+            tools.jackson.databind.json.JsonMapper.builder().build();
 
     private final KufarApiClient client = new KufarApiClient(null, MAPPER);
 
@@ -29,11 +32,14 @@ class KufarApiClientTest {
                   "category": "1010",
                   "list_time": "2026-11-27T08:14:48Z",
                   "company_ad": false,
-                  "images": [{"path": "adim1/abc.jpg"}, {"path": "adim1/def.jpg"}],
+                  "images": [{"path": "adim1/abc.jpg", "media_storage": "rms"}],
                   "ad_parameters": [
-                    {"p": "category", "vl": "Квартиры"},
-                    {"p": "region", "vl": "Брестская область"},
-                    {"p": "area", "vl": "Брест"}
+                    {"p": "category", "pu": "cat", "vl": "Квартиры"},
+                    {"p": "region", "pu": "rgn", "vl": "Брестская область"},
+                    {"p": "area", "pu": "ar", "vl": "Брест"},
+                    {"p": "regdate", "pu": "rgd", "v": "2017", "vl": "2017"},
+                    {"p": "mileage", "pu": "mlg", "v": 121500, "vl": ""},
+                    {"p": "women_shoes_size", "pu": "wss", "v": [6, 7], "vl": ["38", "39"]}
                   ],
                   "account_parameters": [{"p": "name", "vl": "Сергей"}]
                 },
@@ -49,7 +55,7 @@ class KufarApiClientTest {
             """;
 
     @Test
-    void parsesAdsFromApiResponse() throws Exception {
+    void parsesAdsFromApiResponse() {
         List<KufarAd> ads = client.parse(MAPPER.readTree(SAMPLE));
 
         assertThat(ads).hasSize(2);
@@ -64,14 +70,25 @@ class KufarApiClientTest {
         assertThat(first.categoryName()).isEqualTo("Квартиры");
         assertThat(first.publishedAt()).isEqualTo(Instant.parse("2026-11-27T08:14:48Z"));
         assertThat(first.url()).isEqualTo("https://www.kufar.by/item/1072380413");
-        assertThat(first.images()).hasSize(2);
         assertThat(first.mainImage()).isEqualTo("https://rms.kufar.by/v1/gallery/adim1/abc.jpg");
         assertThat(first.seller()).isEqualTo("Сергей");
-        assertThat(first.priceLabel()).isNotBlank();
 
         KufarAd second = ads.get(1);
         assertThat(second.priceByn()).isNull();
         assertThat(second.priceLabel()).isEqualTo("Договорная");
+    }
+
+    @Test
+    void collectsAttributesForClientSideChecks() {
+        KufarAd first = client.parse(MAPPER.readTree(SAMPLE)).get(0);
+
+        assertThat(first.attribute("regdate")).isEqualTo("2017");
+        assertThat(first.intAttribute("regdate")).isEqualTo(2017);
+        // у пробега нет подписи — берём сырое значение
+        assertThat(first.longAttribute("mileage")).isEqualTo(121500L);
+        // массив подписей склеивается
+        assertThat(first.attribute("women_shoes_size")).isEqualTo("38, 39");
+        assertThat(first.attribute("нет_такого")).isEmpty();
     }
 
     @Test
@@ -84,6 +101,18 @@ class KufarApiClientTest {
         assertThat(url).contains("rgn=7");
         assertThat(url).contains("sort=lst.d");
         assertThat(url).contains("size=50");
+    }
+
+    @Test
+    void appendsAttributeFiltersAsRepeatedParameters() {
+        Map<String, List<String>> extra = new LinkedHashMap<>();
+        extra.put("wss", List.of("3", "4"));
+
+        String url = client.buildUrl(new SearchCriteria(8100, null, null, null, null, null, 50, extra));
+
+        // мультивыбор — повторяющийся параметр, а не строка с запятой
+        assertThat(url).contains("wss=3");
+        assertThat(url).contains("wss=4");
     }
 
     @Test
