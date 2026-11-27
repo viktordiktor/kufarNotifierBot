@@ -5,6 +5,7 @@ import com.nikanenka.domain.SeenAdRepository;
 import com.nikanenka.domain.Subscription;
 import com.nikanenka.domain.SubscriptionRepository;
 import com.nikanenka.kufar.FilterParams;
+import com.nikanenka.kufar.KufarCatalog;
 import com.nikanenka.kufar.SearchCriteria;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,7 +32,8 @@ public class SubscriptionService {
 
     /** Превращает подписку в параметры запроса к API kufar. */
     public SearchCriteria criteria(Subscription subscription) {
-        Map<String, List<String>> filters = FilterParams.decode(subscription.getFilters());
+        Map<String, List<String>> filters = KufarCatalog.serverParams(
+                FilterParams.decode(subscription.getFilters()));
         return new SearchCriteria(
                 subscription.getCategoryId(),
                 subscription.getQuery(),

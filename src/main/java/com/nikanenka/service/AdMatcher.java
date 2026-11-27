@@ -134,7 +134,7 @@ public class AdMatcher {
 
     private Set<String> splitValues(String raw) {
         Set<String> values = new LinkedHashSet<>();
-        for (String part : raw.split(",")) {
+        for (String part : raw.split(";")) {
             String value = part.trim();
             if (!value.isEmpty()) {
                 values.add(value);

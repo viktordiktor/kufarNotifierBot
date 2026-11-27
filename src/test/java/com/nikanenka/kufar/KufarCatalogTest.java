@@ -70,6 +70,23 @@ class KufarCatalogTest {
     }
 
     @Test
+    void sendsMultiSelectOnlyWhenSingleValue() {
+        Map<String, List<String>> filters = new LinkedHashMap<>();
+        filters.put("mss", List.of("21", "6")); // два размера
+        filters.put("cnd", List.of("2"));
+
+        Map<String, List<String>> server = KufarCatalog.serverParams(filters);
+
+        // повторяющиеся параметры kufar склеивает через «И», поэтому мультивыбор не отправляем
+        assertThat(server).doesNotContainKey("mss");
+        assertThat(server).containsKey("cnd");
+
+        Map<String, List<String>> single = new LinkedHashMap<>();
+        single.put("mss", List.of("6"));
+        assertThat(KufarCatalog.serverParams(single)).containsKey("mss");
+    }
+
+    @Test
     void marksConditionAndSellerAsServerOnly() {
         assertThat(KufarCatalog.isServerOnly("cnd")).isTrue();
         assertThat(KufarCatalog.isServerOnly("cmp")).isTrue();

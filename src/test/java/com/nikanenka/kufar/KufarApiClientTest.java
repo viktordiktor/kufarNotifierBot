@@ -87,7 +87,8 @@ class KufarApiClientTest {
         // у пробега нет подписи — берём сырое значение
         assertThat(first.longAttribute("mileage")).isEqualTo(121500L);
         // массив подписей склеивается
-        assertThat(first.attribute("women_shoes_size")).isEqualTo("38, 39");
+        // разделитель — ";", иначе полуразмеры вроде "41,5" ломают разбор списка
+        assertThat(first.attribute("women_shoes_size")).isEqualTo("38; 39");
         assertThat(first.attribute("нет_такого")).isEmpty();
     }
 

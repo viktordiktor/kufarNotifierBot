@@ -56,6 +56,7 @@ public class BotHandler {
     private final SubscriptionService subscriptions;
     private final KufarApiClient apiClient;
     private final AdFormatter formatter;
+    private final AdMatcher matcher;
     private final KufarHttpClient httpClient;
     private final AppProperties properties;
     private final ObjectMapper mapper;
@@ -65,6 +66,7 @@ public class BotHandler {
                       SubscriptionService subscriptions,
                       KufarApiClient apiClient,
                       AdFormatter formatter,
+                      AdMatcher matcher,
                       KufarHttpClient httpClient,
                       AppProperties properties,
                       ObjectMapper mapper) {
@@ -73,6 +75,7 @@ public class BotHandler {
         this.subscriptions = subscriptions;
         this.apiClient = apiClient;
         this.formatter = formatter;
+        this.matcher = matcher;
         this.httpClient = httpClient;
         this.properties = properties;
         this.mapper = mapper;
@@ -842,18 +845,29 @@ public class BotHandler {
             telegram.sendMessage(chatId, "Подписка не найдена.", null);
             return;
         }
-        SearchCriteria criteria = subscriptions.criteria(found.get());
-        List<KufarAd> ads = apiClient.search(new SearchCriteria(criteria.categoryId(), criteria.query(),
-                criteria.priceMin(), criteria.priceMax(), criteria.regionId(), criteria.areaId(), 5,
-                criteria.extraParams()));
+        Subscription subscription = found.get();
+        SearchCriteria criteria = subscriptions.criteria(subscription);
+        List<KufarAd> ads = apiClient.search(criteria);
         if (ads.isEmpty()) {
-            telegram.sendMessage(chatId, "Сейчас выдача пуста или kufar не ответил. "
+            telegram.sendMessage(chatId, "kufar не ответил или выдача пуста. "
                     + "Проверьте /stats — если там идут блокировки, подождите.", null);
             return;
         }
-        StringBuilder sb = new StringBuilder("🔍 <b>Пример выдачи</b> для #" + id + "\n\n");
+        // Важно показывать то, что прошло ВСЕ фильтры, а не сырую выдачу kufar:
+        // серверная выборка и наши проверки (слова, размеры, год) — разные вещи.
+        List<KufarAd> matched = ads.stream().filter(ad -> matcher.matches(subscription, ad)).toList();
+        if (matched.isEmpty()) {
+            telegram.sendMessage(chatId, "🔍 Проверил " + ads.size() + " свежих объявлений — "
+                    + "<b>ни одно не прошло фильтры</b>.\n\n"
+                    + "Возможные причины: слишком узкий набор (размеры + слова), "
+                    + "всё уже просмотрено, или фильтр отсекает всё. "
+                    + "Попробуйте расширить размеры или убрать часть слов.", null);
+            return;
+        }
+        StringBuilder sb = new StringBuilder("🔍 <b>Подходит под фильтры</b> (из " + ads.size()
+                + " свежих): ").append(matched.size()).append("\n\n");
         int shown = 0;
-        for (KufarAd ad : ads) {
+        for (KufarAd ad : matched) {
             sb.append(formatter.shortLine(ad)).append('\n');
             if (++shown >= 5) {
                 break;

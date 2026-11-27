@@ -381,6 +381,33 @@ public final class KufarCatalog {
         return all;
     }
 
+    /**
+     * Какие фильтры реально можно отдать kufar.
+     *
+     * Повторяющиеся параметры kufar склеивает через **И**: `mss=38&mss=50` — это
+     * «в объявлении есть и 38, и 50» (27 объявлений против 1805 и 122 по отдельности).
+     * Запятая не работает вовсе (0 объявлений). Поэтому мультивыбор оставляем себе:
+     * на сервер уходит только одиночный выбор, остальное проверяется локально.
+     */
+    public static Map<String, List<String>> serverParams(Map<String, List<String>> filters) {
+        Map<String, List<String>> server = new LinkedHashMap<>();
+        if (filters == null) {
+            return server;
+        }
+        for (Map.Entry<String, List<String>> entry : filters.entrySet()) {
+            List<String> values = entry.getValue();
+            if (values == null || values.isEmpty()) {
+                continue;
+            }
+            boolean multi = specByCode(entry.getKey()).map(FilterSpec::multi).orElse(false);
+            if (multi && values.size() > 1) {
+                continue;
+            }
+            server.put(entry.getKey(), values);
+        }
+        return server;
+    }
+
     /** Проверять ли фильтр на нашей стороне (некоторые надёжнее оставить kufar). */
     public static boolean isServerOnly(String code) {
         return code != null && SERVER_ONLY_CODES.contains(code);

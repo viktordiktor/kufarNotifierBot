@@ -229,7 +229,9 @@ public class KufarApiClient {
                     parts.add(value);
                 }
             }
-            return String.join(", ", parts);
+            // Разделитель — ";", а не ",": размеры вроде "41,5" сами содержат запятую,
+            // и при склейке через запятую список размеров разваливался на части.
+            return String.join("; ", parts);
         }
         return node.asText("").trim();
     }

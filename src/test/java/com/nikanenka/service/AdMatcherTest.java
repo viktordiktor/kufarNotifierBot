@@ -100,11 +100,27 @@ class AdMatcherTest {
         s.setFilters(FilterParams.encode(filters));
 
         assertThat(matcher.matches(s, ad("Кроссовки", "", 10000L,
-                Map.of("women_shoes_size", "38, 38,5")))).isTrue();
+                Map.of("women_shoes_size", "38; 38,5")))).isTrue();
         assertThat(matcher.matches(s, ad("Кроссовки", "", 10000L,
                 Map.of("women_shoes_size", "41")))).isFalse();
         // параметра нет в объявлении — не отбрасываем, сервер уже отфильтровал
         assertThat(matcher.matches(s, ad("Кроссовки", "", 10000L, Map.of()))).isTrue();
+    }
+
+    @Test
+    void matchesHalfSizesWithCommaInside() {
+        // "41,5" содержит запятую — список размеров не должен из-за этого разваливаться
+        Subscription s = subscription(null, null, null, null);
+        Map<String, List<String>> filters = new LinkedHashMap<>();
+        filters.put("mss", List.of("21", "22")); // 41,5 и 42,5
+        s.setFilters(FilterParams.encode(filters));
+
+        assertThat(matcher.matches(s, ad("Кроссовки", "", 10000L,
+                Map.of("men_shoes_size", "41,5; 42,5")))).isTrue();
+        assertThat(matcher.matches(s, ad("Кроссовки", "", 10000L,
+                Map.of("men_shoes_size", "42,5; 43")))).isTrue();
+        assertThat(matcher.matches(s, ad("Кроссовки", "", 10000L,
+                Map.of("men_shoes_size", "41; 42")))).isFalse();
     }
 
     @Test

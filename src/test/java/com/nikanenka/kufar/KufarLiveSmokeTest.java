@@ -12,6 +12,9 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import com.nikanenka.kufar.FilterParams;
+import com.nikanenka.kufar.KufarCatalog;
+
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -90,6 +93,36 @@ class KufarLiveSmokeTest {
                     .append(", подошло: ").append(matched.size()).append(NL);
             for (KufarAd ad : matched.subList(0, Math.min(5, matched.size()))) {
                 report.append("  - ").append(ad.title()).append(NL);
+            }
+
+            // боевой кейс пользователя: мужская обувь, размеры 41,5/42/42,5, кроссовки,
+            // частные, б/у, до 250 BYN, Минск, слова «любое из»
+            com.nikanenka.domain.Subscription shoes = new com.nikanenka.domain.Subscription();
+            shoes.setCategoryId(19020);
+            shoes.setPriceMax(250L);
+            shoes.setRegionId(7);
+            shoes.setMatchMode("ANY");
+            shoes.setIncludeWords("nike, adidas, puma, reebok, mizuno, asics, diadora, new, balance");
+            shoes.setExcludeWords("реплика, копия, подделка");
+            Map<String, List<String>> shoeFilters = new LinkedHashMap<>();
+            shoeFilters.put("mss", List.of("21", "6", "22"));
+            shoeFilters.put("mst", List.of("9"));
+            shoeFilters.put("cmp", List.of("0"));
+            shoeFilters.put("cnd", List.of("1"));
+            shoes.setFilters(FilterParams.encode(shoeFilters));
+
+            Map<String, List<String>> serverSide = KufarCatalog.serverParams(
+                    FilterParams.decode(shoes.getFilters()));
+            List<KufarAd> shoeFound = api.search(new SearchCriteria(19020, null, null, 250L, 7, null,
+                    100, serverSide));
+            List<KufarAd> shoeMatched = shoeFound.stream().filter(ad -> matcher.matches(shoes, ad)).toList();
+            report.append(NL).append("== Мужская обувь 41,5-42,5, кроссовки, частные, б/у, до 250, Минск ==").append(NL)
+                    .append("параметры на сервер: ").append(serverSide.keySet()).append(NL)
+                    .append("свежих получено: ").append(shoeFound.size())
+                    .append(", подошло под всё: ").append(shoeMatched.size()).append(NL);
+            for (KufarAd ad : shoeMatched.subList(0, Math.min(6, shoeMatched.size()))) {
+                report.append("  - ").append(ad.title()).append(" | ").append(ad.priceLabel())
+                        .append(" | ").append(ad.attribute("men_shoes_size")).append(NL);
             }
 
             report.append(NL).append("итого запросов=").append(http.requestCount())
