@@ -102,7 +102,7 @@ class KufarLiveSmokeTest {
             shoes.setPriceMax(250L);
             shoes.setRegionId(7);
             shoes.setMatchMode("ANY");
-            shoes.setIncludeWords("nike, adidas, puma, reebok, mizuno, asics, diadora, new, balance");
+            shoes.setIncludeWords("nike, adidas, puma, reebok, mizuno, asics, diadora, new balance");
             shoes.setExcludeWords("реплика, копия, подделка");
             Map<String, List<String>> shoeFilters = new LinkedHashMap<>();
             shoeFilters.put("mss", List.of("21", "6", "22"));

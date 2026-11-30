@@ -32,6 +32,38 @@ class AdMatcherTest {
     }
 
     @Test
+    void keepsMultiWordKeywordsTogether() {
+        // запятая — разделитель, пробел внутри фразы значим
+        assertThat(AdMatcher.tokenize("adidas, puma, new balance, nike"))
+                .containsExactly("adidas", "puma", "new balance", "nike");
+        // без этого «любое слово» срабатывало бы на любое объявление со словом "new"
+        assertThat(AdMatcher.tokenize("new balance")).containsExactly("new balance");
+    }
+
+    @Test
+    void phraseMatchesOnlyAsContiguousText() {
+        Subscription s = subscription("new balance", null, null, null);
+
+        assertThat(matcher.matches(s, ad("Кроссовки New Balance 574", "", 100L, Map.of()))).isTrue();
+        // лишние пробелы не должны ломать совпадение
+        assertThat(matcher.matches(s, ad("Кроссовки New  Balance 574", "", 100L, Map.of()))).isTrue();
+        assertThat(matcher.matches(s, ad("Кроссовки Puma new", "", 100L, Map.of()))).isFalse();
+    }
+
+    @Test
+    void respectsSearchScope() {
+        Subscription titleOnly = subscription("nike", null, null, null);
+        titleOnly.setSearchInDescription(false);
+
+        assertThat(matcher.matches(titleOnly, ad("Кроссовки", "оригинал nike", 100L, Map.of()))).isFalse();
+        assertThat(matcher.matches(titleOnly, ad("Кроссовки Nike", "", 100L, Map.of()))).isTrue();
+
+        // по умолчанию и для старых подписок (поле null) ищем и в описании
+        Subscription both = subscription("nike", null, null, null);
+        assertThat(matcher.matches(both, ad("Кроссовки", "оригинал nike", 100L, Map.of()))).isTrue();
+    }
+
+    @Test
     void anyWordModeMatchesIfAtLeastOneWordPresent() {
         // по умолчанию достаточно любого слова
         Subscription s = subscription("nike, adidas", null, null, null);

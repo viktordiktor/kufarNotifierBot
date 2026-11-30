@@ -99,6 +99,7 @@ public class BotHandler {
         public String includeWords;
         public String excludeWords;
         public String matchMode = "ANY";
+        public Boolean searchInDescription = Boolean.TRUE;
     }
 
     // ---------------------------------------------------------------- updates
@@ -170,6 +171,11 @@ public class BotHandler {
             askCity(chatId);
         } else if (data.startsWith("loc:")) {
             pickLocation(chatId, data.substring(4));
+        } else if (data.startsWith("words:desc:")) {
+            Draft draft = draft(chatId);
+            draft.searchInDescription = !data.endsWith(":0");
+            saveState(chatId, STEP_WORDS, draft);
+            askWords(chatId, messageId);
         } else if (data.equals("words:mode")) {
             Draft draft = draft(chatId);
             draft.matchMode = "ALL".equals(draft.matchMode) ? "ANY" : "ALL";
@@ -191,11 +197,29 @@ public class BotHandler {
         }
     }
 
+    private static final List<String> KNOWN_COMMANDS = List.of(
+            "/start", "/new", "/list", "/stats", "/id", "/cancel", "/help");
+
     private void command(long chatId, String raw) {
-        String command = raw.split("\\s+")[0];
+        String command = raw.split("\\s+")[0].toLowerCase();
         int at = command.indexOf('@');
         if (at > 0) {
             command = command.substring(0, at);
+        }
+        if (!KNOWN_COMMANDS.contains(command)) {
+            // Меню команд подсказывает варианты, но пользователь всё равно может отправить
+            // недописанную команду — достраиваем однозначный префикс.
+            String typed = command;
+            List<String> matches = KNOWN_COMMANDS.stream().filter(c -> c.startsWith(typed)).toList();
+            if (matches.size() == 1) {
+                command = matches.get(0);
+            } else if (matches.size() > 1) {
+                telegram.sendMessage(chatId, "Уточните команду: " + String.join(", ", matches), null);
+                return;
+            } else {
+                telegram.sendMessage(chatId, "Неизвестная команда. /help — список команд.", null);
+                return;
+            }
         }
         switch (command) {
             case "/start", "/help" -> sendWelcome(chatId);
@@ -207,7 +231,7 @@ public class BotHandler {
             }
             case "/id" -> telegram.sendMessage(chatId, "Ваш chat id: <code>" + chatId + "</code>", null);
             case "/stats" -> sendStats(chatId);
-            default -> telegram.sendMessage(chatId, "Неизвестная команда. /help — список команд.", null);
+            default -> sendWelcome(chatId);
         }
     }
 
@@ -625,17 +649,27 @@ public class BotHandler {
     private void askWords(long chatId, long messageId) {
         Draft draft = draft(chatId);
         boolean all = "ALL".equals(draft.matchMode);
+        boolean inDescription = draft.searchInDescription == null || draft.searchInDescription;
         String text = "<b>Ключевые слова</b> (необязательно).\n\n"
                 + (all
                 ? "Режим: <b>нужны ВСЕ слова</b> — пришлю объявление, где есть каждое.\n"
                 : "Режим: <b>хотя бы одно слово</b> — пришлю всё, где есть любое из них.\n")
-                + "\nСлова через запятую или пробел. Исключения — после <code>|</code>:\n"
-                + "<code>nike, adidas | детское</code>\n\n"
+                + (inDescription
+                ? "Ищу в названии <b>и описании</b>.\n"
+                : "Ищу <b>только в названии</b>.\n")
+                + "\nРазделяйте слова <b>запятой</b>. Пробел внутри оставляет фразу целой: "
+                + "<code>new balance</code> — одно ключевое слово.\n"
+                + "Исключения — после <code>|</code>:\n"
+                + "<code>adidas, puma, new balance | копия, реплика</code>\n\n"
                 + "Отправьте <code>-</code>, чтобы искать без слов.";
 
         InlineKeyboard keyboard = InlineKeyboard.create()
                 .row(InlineKeyboard.Button.callback(
                         all ? "🔀 Хватит любого слова" : "🔗 Нужны все слова", "words:mode"))
+                .row(InlineKeyboard.Button.callback(
+                                (inDescription ? "" : "✅ ") + "📝 Только название", "words:desc:0"),
+                        InlineKeyboard.Button.callback(
+                                (inDescription ? "✅ " : "") + "📄 Название + описание", "words:desc:1"))
                 .row(InlineKeyboard.Button.callback("Без ключевых слов", "skip:words"))
                 .row(InlineKeyboard.Button.callback("✖️ Отмена", "cancel"));
 
@@ -680,7 +714,8 @@ public class BotHandler {
                 draft.cityName,
                 draft.includeWords,
                 draft.excludeWords,
-                draft.matchMode)
+                draft.matchMode,
+                draft.searchInDescription == null || draft.searchInDescription)
                 + "\n⏱ Проверка каждые " + (properties.getPoll().getDefaultIntervalSeconds() / 60) + " мин.";
 
         InlineKeyboard keyboard = InlineKeyboard.create()
@@ -699,7 +734,8 @@ public class BotHandler {
                             String cityName,
                             String includeWords,
                             String excludeWords,
-                            String matchMode) {
+                            String matchMode,
+                            boolean searchInDescription) {
         StringBuilder sb = new StringBuilder();
         sb.append("🗂 Категория: <b>").append(AdFormatter.escape(
                 categoryName == null ? "Любая" : categoryName)).append("</b>\n");
@@ -718,8 +754,9 @@ public class BotHandler {
         sb.append("📍 Город: <b>").append(AdFormatter.escape(
                 cityName == null ? "Вся Беларусь" : cityName)).append("</b>\n");
         if (includeWords != null) {
-            boolean all = "ALL".equals(matchMode);
-            sb.append(all ? "🔎 Слова (все): <b>" : "🔎 Слова (любое): <b>")
+            String mode = "ALL".equals(matchMode) ? "все" : "любое";
+            String where = searchInDescription ? "название+описание" : "только название";
+            sb.append("🔎 Слова (").append(mode).append(", ").append(where).append("): <b>")
                     .append(AdFormatter.escape(includeWords)).append("</b>\n");
         }
         if (excludeWords != null) {
@@ -759,6 +796,7 @@ public class BotHandler {
         Subscription subscription = subscriptions.create(chatId, name, draft.categoryId,
                 draft.priceMin, draft.priceMax, draft.regionId, draft.areaId, draft.cityName,
                 draft.query, draft.includeWords, draft.excludeWords, draft.matchMode,
+                draft.searchInDescription == null || draft.searchInDescription,
                 draft.filters, draft.yearFrom, draft.yearTo, draft.mileageMax);
         reset(chatId);
         telegram.sendMessage(chatId, "✅ Подписка <b>#" + subscription.getId() + " " + AdFormatter.escape(name)
@@ -814,7 +852,8 @@ public class BotHandler {
                 FilterParams.decode(s.getFilters()),
                 s.getYearFrom(), s.getYearTo(), s.getMileageMax(),
                 s.getPriceMin(), s.getPriceMax(),
-                s.getCityName(), s.getIncludeWords(), s.getExcludeWords(), s.getMatchMode()));
+                s.getCityName(), s.getIncludeWords(), s.getExcludeWords(), s.getMatchMode(),
+                s.isSearchInDescription()));
         sb.append("📊 Уведомлений: ").append(s.getNotifiedCount());
         if (s.getLastCheckedAt() != null) {
             sb.append(" · проверено ").append(AdFormatter.ago(s.getLastCheckedAt()));

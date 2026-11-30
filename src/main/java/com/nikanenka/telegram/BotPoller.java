@@ -34,6 +34,7 @@ public class BotPoller {
             log.warn("TELEGRAM_BOT_TOKEN не задан — бот не запущен. Остальное приложение работает.");
             return;
         }
+        telegram.setMyCommands();
         Thread thread = new Thread(this::loop, "telegram-poller");
         thread.setDaemon(true);
         thread.start();

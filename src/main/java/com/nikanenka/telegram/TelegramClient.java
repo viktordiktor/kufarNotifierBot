@@ -108,6 +108,39 @@ public class TelegramClient {
         return messageId(response);
     }
 
+    /**
+     * Регистрирует меню команд. После этого Telegram сам показывает список при вводе «/»
+     * и фильтрует его по префиксу: набранное «/st» подсветит /start и /stats.
+     */
+    public void setMyCommands() {
+        if (!isConfigured()) {
+            return;
+        }
+        java.util.LinkedHashMap<String, String> commands = new java.util.LinkedHashMap<>();
+        commands.put("new", "Новая подписка");
+        commands.put("list", "Мои подписки");
+        commands.put("stats", "Состояние и статистика");
+        commands.put("start", "Справка и запуск");
+        commands.put("help", "Справка по командам");
+        commands.put("id", "Мой chat id");
+        commands.put("cancel", "Отменить мастер");
+
+        tools.jackson.databind.node.ArrayNode array = mapper.createArrayNode();
+        commands.forEach((command, description) -> {
+            tools.jackson.databind.node.ObjectNode node = array.addObject();
+            node.put("command", command);
+            node.put("description", description);
+        });
+        JsonNode response = post("setMyCommands",
+                new FormBody.Builder().add("commands", array.toString()).build());
+        if (response != null && response.path("ok").asBoolean(false)) {
+            log.info("Меню команд зарегистрировано ({} шт.)", commands.size());
+        } else {
+            log.warn("Не удалось зарегистрировать меню команд: {}",
+                    response == null ? "нет ответа" : response.path("description").asText("?"));
+        }
+    }
+
     /** Обновить существующее сообщение на месте (экраны с галочками). */
     public boolean editMessageText(long chatId, long messageId, String html, InlineKeyboard keyboard) {
         FormBody.Builder form = new FormBody.Builder()

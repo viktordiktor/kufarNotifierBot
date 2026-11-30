@@ -26,7 +26,8 @@ import java.util.Set;
 public class AdMatcher {
 
     public boolean matches(Subscription subscription, KufarAd ad) {
-        String text = ad.searchableText();
+        // Где искать слова: только в названии или ещё и в описании (настройка подписки).
+        String text = subscription.isSearchInDescription() ? ad.searchableText() : ad.searchableTitle();
 
         List<String> include = tokenize(subscription.getIncludeWords());
         if (!include.isEmpty()) {
@@ -163,14 +164,20 @@ public class AdMatcher {
         return String.join(" ", tokens);
     }
 
-    /** Разбивает строку слов в набор уникальных токенов в нижнем регистре. */
+    /**
+     * Разбивает строку ключевых слов на набор токенов в нижнем регистре.
+     *
+     * Разделитель — только запятая (или точка с запятой). Пробел внутри токена
+     * значим: «new balance» — одна торговая марка, а не два слова, иначе режим
+     * «любое слово» срабатывал бы на любое объявление со словом «new».
+     */
     public static List<String> tokenize(String raw) {
         if (raw == null || raw.isBlank()) {
             return List.of();
         }
         Set<String> tokens = new LinkedHashSet<>();
-        for (String part : raw.toLowerCase().split("[,\\s]+")) {
-            String token = part.trim();
+        for (String part : raw.toLowerCase().split("[,;]")) {
+            String token = part.trim().replaceAll("\\s+", " ");
             if (!token.isEmpty() && token.length() > 1) {
                 tokens.add(token);
             }

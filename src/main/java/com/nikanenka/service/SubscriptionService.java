@@ -58,6 +58,7 @@ public class SubscriptionService {
                                String includeWords,
                                String excludeWords,
                                String matchMode,
+                               boolean searchInDescription,
                                Map<String, List<String>> filters,
                                Integer yearFrom,
                                Integer yearTo,
@@ -75,6 +76,7 @@ public class SubscriptionService {
         subscription.setIncludeWords(includeWords);
         subscription.setExcludeWords(excludeWords);
         subscription.setMatchMode("ALL".equalsIgnoreCase(matchMode) ? "ALL" : "ANY");
+        subscription.setSearchInDescription(searchInDescription);
         subscription.setFilters(FilterParams.encode(filters));
         subscription.setYearFrom(yearFrom);
         subscription.setYearTo(yearTo);

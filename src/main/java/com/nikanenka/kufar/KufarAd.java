@@ -76,10 +76,20 @@ public record KufarAd(
         return images == null || images.isEmpty() ? null : images.get(0);
     }
 
+    /** Только название — для подписок, которые не хотят искать в описании. */
+    public String searchableTitle() {
+        return normalize(title);
+    }
+
     /** Текст для клиентских фильтров: заголовок + описание. */
     public String searchableText() {
         String desc = description == null ? "" : description;
-        return (title + " " + desc).toLowerCase();
+        return normalize(title + " " + desc);
+    }
+
+    /** Схлопываем пробелы: "New  Balance" и "New Balance" должны совпадать. */
+    private static String normalize(String raw) {
+        return raw == null ? "" : raw.toLowerCase().replaceAll("\\s+", " ").trim();
     }
 
     public String attribute(String paramName) {

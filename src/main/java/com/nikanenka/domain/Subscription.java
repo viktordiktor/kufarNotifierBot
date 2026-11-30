@@ -47,6 +47,9 @@ public class Subscription {
     /** Слова-исключения (через запятую). */
     private String excludeWords;
 
+    /** Искать ли слова в описании: null/false — только в названии. */
+    private Boolean searchInDescription = Boolean.TRUE;
+
     /**
      * ANY — достаточно хотя бы одного слова (по умолчанию), ALL — нужны все слова.
      * Колонка nullable: у подписок, созданных до появления режима, значение отсутствует.
@@ -192,6 +195,15 @@ public class Subscription {
     /** Нужны все слова? Иначе достаточно любого. */
     public boolean isAllWordsMode() {
         return "ALL".equalsIgnoreCase(matchMode);
+    }
+
+    /** По умолчанию (и для старых подписок) ищем и в описании. */
+    public boolean isSearchInDescription() {
+        return searchInDescription == null || searchInDescription;
+    }
+
+    public void setSearchInDescription(Boolean searchInDescription) {
+        this.searchInDescription = searchInDescription;
     }
 
     public String getFilters() {
