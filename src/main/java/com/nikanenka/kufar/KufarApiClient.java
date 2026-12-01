@@ -118,7 +118,7 @@ public class KufarApiClient {
         }
         for (JsonNode ad : ads) {
             try {
-                result.add(map(ad));
+                result.add(toAd(ad));
             } catch (RuntimeException e) {
                 log.debug("Пропущено объявление: {}", e.getMessage());
             }
@@ -126,13 +126,13 @@ public class KufarApiClient {
         return result;
     }
 
-    private KufarAd map(JsonNode ad) {
+    /** Публичный маппинг: нужен диагностике по ссылке на объявление. */
+    public KufarAd toAd(JsonNode ad) {
         long id = ad.path("ad_id").asLong();
         String title = text(ad, "subject");
-        String description = text(ad, "body_short");
-        if (description.isBlank()) {
-            description = text(ad, "body");
-        }
+        // Ищем слова и в коротком, и в полном описании: в поиске kufar часто приходит
+        // только body_short, а на странице объявления — полный body.
+        String description = (text(ad, "body_short") + " " + text(ad, "body")).trim();
         Long priceByn = money(ad.get("price_byn"));
         Long priceUsd = money(ad.get("price_usd"));
 

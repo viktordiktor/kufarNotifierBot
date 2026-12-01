@@ -125,6 +125,22 @@ class KufarLiveSmokeTest {
                         .append(" | ").append(ad.attribute("men_shoes_size")).append(NL);
             }
 
+            // /why: загрузка конкретного объявления по ссылке и причины отказа
+            com.nikanenka.service.AdInspector inspector = new com.nikanenka.service.AdInspector(
+                    http, api, JsonMapper.builder().build());
+            report.append(NL).append("== /why для 1098239852 (кроссовки Adidas, р. 43) ==").append(NL);
+            java.util.Optional<KufarAd> inspected =
+                    inspector.inspect("https://www.kufar.by/item/1098239852");
+            if (inspected.isEmpty()) {
+                report.append("не удалось загрузить объявление").append(NL);
+            } else {
+                KufarAd ad = inspected.get();
+                report.append("название: ").append(ad.title()).append(NL)
+                        .append("цена: ").append(ad.priceLabel()).append(NL)
+                        .append("размер: ").append(ad.attribute("men_shoes_size")).append(NL)
+                        .append("причины отказа: ").append(matcher.explain(shoes, ad)).append(NL);
+            }
+
             report.append(NL).append("итого запросов=").append(http.requestCount())
                     .append(" блокировок=").append(http.blockCount())
                     .append(" ошибок=").append(http.failureCount()).append(NL);

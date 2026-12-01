@@ -111,10 +111,13 @@ class AdMatcherTest {
     }
 
     @Test
-    void rejectsAdsWithoutPriceWhenRangeIsSet() {
+    void doesNotRejectAdsWithoutBynPriceLocally() {
         Subscription s = subscription(null, null, 100L, 200L);
 
-        assertThat(matcher.matches(s, ad("Телефон", "", null, Map.of()))).isFalse();
+        // Цену фильтрует kufar своим prc. Если в объявлении нет цены в BYN
+        // (например, указана только в USD), локально мы его не отбрасываем —
+        // иначе терялись бы валидные объявления.
+        assertThat(matcher.matches(s, ad("Телефон", "", null, Map.of()))).isTrue();
     }
 
     @Test
@@ -153,6 +156,38 @@ class AdMatcherTest {
                 Map.of("men_shoes_size", "42,5; 43")))).isTrue();
         assertThat(matcher.matches(s, ad("Кроссовки", "", 10000L,
                 Map.of("men_shoes_size", "41; 42")))).isFalse();
+    }
+
+    @Test
+    void explainsWhySizeDoesNotFit() {
+        // реальный случай: adidas 43/43,5 при выбранных 41,5 / 42 / 42,5
+        Subscription s = subscription("adidas", null, null, 250L);
+        Map<String, List<String>> filters = new LinkedHashMap<>();
+        filters.put("mss", List.of("21", "6", "22"));
+        s.setFilters(FilterParams.encode(filters));
+
+        KufarAd ad = ad("Кроссовки Adidas XLG Metawave", "", 14000L,
+                Map.of("men_shoes_size", "43; 43,5"));
+
+        assertThat(matcher.matches(s, ad)).isFalse();
+        assertThat(matcher.explain(s, ad))
+                .hasSize(1)
+                .first().asString()
+                .contains("43")
+                .contains("не из выбранных")
+                .contains("41,5");
+    }
+
+    @Test
+    void explainsNothingForMatchingAd() {
+        Subscription s = subscription("adidas", null, null, 250L);
+        Map<String, List<String>> filters = new LinkedHashMap<>();
+        filters.put("mss", List.of("21", "6", "22"));
+        s.setFilters(FilterParams.encode(filters));
+
+        KufarAd ad = ad("Кроссовки Adidas XLG", "", 14000L, Map.of("men_shoes_size", "42; 42,5"));
+
+        assertThat(matcher.explain(s, ad)).isEmpty();
     }
 
     @Test

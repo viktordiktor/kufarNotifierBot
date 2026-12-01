@@ -91,6 +91,14 @@ public class KufarHttpClient {
     }
 
     /**
+     * GET произвольной страницы (нужно только для диагностики по ссылке на объявление).
+     * Идёт тем же анти-детект-путём, что и API, но с заголовками документа.
+     */
+    public Optional<String> getHtml(String url, String referer) {
+        return execute(url, referer, false);
+    }
+
+    /**
      * GET-запрос с ожиданием JSON. Возвращает тело или empty, если kufar так и не отдал данные.
      */
     public Optional<String> getJson(String url, String referer) {

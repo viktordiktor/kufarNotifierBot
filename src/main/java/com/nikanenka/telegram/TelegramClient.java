@@ -120,6 +120,7 @@ public class TelegramClient {
         commands.put("new", "Новая подписка");
         commands.put("list", "Мои подписки");
         commands.put("stats", "Состояние и статистика");
+        commands.put("why", "Почему объявление не пришло");
         commands.put("start", "Справка и запуск");
         commands.put("help", "Справка по командам");
         commands.put("id", "Мой chat id");

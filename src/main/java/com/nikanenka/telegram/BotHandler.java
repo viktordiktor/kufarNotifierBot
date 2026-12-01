@@ -11,6 +11,7 @@ import com.nikanenka.kufar.KufarApiClient;
 import com.nikanenka.kufar.KufarCatalog;
 import com.nikanenka.kufar.SearchCriteria;
 import com.nikanenka.service.AdFormatter;
+import com.nikanenka.service.AdInspector;
 import com.nikanenka.service.AdMatcher;
 import com.nikanenka.service.SubscriptionService;
 import org.slf4j.Logger;
@@ -57,6 +58,7 @@ public class BotHandler {
     private final KufarApiClient apiClient;
     private final AdFormatter formatter;
     private final AdMatcher matcher;
+    private final AdInspector inspector;
     private final KufarHttpClient httpClient;
     private final AppProperties properties;
     private final ObjectMapper mapper;
@@ -67,6 +69,7 @@ public class BotHandler {
                       KufarApiClient apiClient,
                       AdFormatter formatter,
                       AdMatcher matcher,
+                      AdInspector inspector,
                       KufarHttpClient httpClient,
                       AppProperties properties,
                       ObjectMapper mapper) {
@@ -76,6 +79,7 @@ public class BotHandler {
         this.apiClient = apiClient;
         this.formatter = formatter;
         this.matcher = matcher;
+        this.inspector = inspector;
         this.httpClient = httpClient;
         this.properties = properties;
         this.mapper = mapper;
@@ -198,10 +202,12 @@ public class BotHandler {
     }
 
     private static final List<String> KNOWN_COMMANDS = List.of(
-            "/start", "/new", "/list", "/stats", "/id", "/cancel", "/help");
+            "/start", "/new", "/list", "/stats", "/why", "/id", "/cancel", "/help");
 
     private void command(long chatId, String raw) {
-        String command = raw.split("\\s+")[0].toLowerCase();
+        String[] parts = raw.split("\\s+", 2);
+        String command = parts[0].toLowerCase();
+        String argument = parts.length > 1 ? parts[1].trim() : "";
         int at = command.indexOf('@');
         if (at > 0) {
             command = command.substring(0, at);
@@ -231,6 +237,7 @@ public class BotHandler {
             }
             case "/id" -> telegram.sendMessage(chatId, "Ваш chat id: <code>" + chatId + "</code>", null);
             case "/stats" -> sendStats(chatId);
+            case "/why" -> explainAd(chatId, argument);
             default -> sendWelcome(chatId);
         }
     }
@@ -251,6 +258,7 @@ public class BotHandler {
                 /new — новая подписка
                 /list — мои подписки: пауза, тест, удаление
                 /stats — состояние и статистика запросов
+                /why — почему конкретное объявление не пришло
                 /id — ваш chat id
                 """;
         InlineKeyboard keyboard = InlineKeyboard.create()
@@ -912,6 +920,48 @@ public class BotHandler {
                 break;
             }
         }
+        telegram.sendMessage(chatId, sb.toString(), null);
+    }
+
+    /**
+     * /why — объясняет, почему конкретное объявление не пришло.
+     * Проверяет по всем подпискам чата и печатает причину отказа каждой.
+     */
+    private void explainAd(long chatId, String argument) {
+        if (argument.isBlank()) {
+            telegram.sendMessage(chatId, "Пришлите ссылку или id объявления:\n"
+                    + "<code>/why 1098239852</code>\n"
+                    + "<code>/why https://www.kufar.by/item/1098239852</code>", null);
+            return;
+        }
+        List<Subscription> subs = subscriptions.byChat(chatId);
+        if (subs.isEmpty()) {
+            telegram.sendMessage(chatId, "У вас пока нет подписок — сравнивать не с чем.", null);
+            return;
+        }
+        Optional<KufarAd> loaded = inspector.inspect(argument);
+        if (loaded.isEmpty()) {
+            telegram.sendMessage(chatId, "Не удалось загрузить объявление. Проверьте ссылку или id.", null);
+            return;
+        }
+        KufarAd ad = loaded.get();
+        StringBuilder sb = new StringBuilder("🔍 <b>").append(AdFormatter.escape(ad.title())).append("</b>\n")
+                .append(AdFormatter.escape(ad.priceLabel()));
+        if (ad.city() != null && !ad.city().isBlank()) {
+            sb.append(" · ").append(AdFormatter.escape(ad.city()));
+        }
+        sb.append("\n\n");
+        for (Subscription subscription : subs) {
+            List<String> reasons = matcher.explain(subscription, ad);
+            if (reasons.isEmpty()) {
+                sb.append("✅ <b>#").append(subscription.getId()).append("</b> — подходит\n");
+            } else {
+                sb.append("❌ <b>#").append(subscription.getId()).append("</b> — ")
+                        .append(AdFormatter.escape(String.join("; ", reasons))).append('\n');
+            }
+        }
+        sb.append("\n<i>Если объявление появилось раньше, чем вы создали подписку, "
+                + "бот его не пришлёт — при создании он запоминает текущую выдачу.</i>");
         telegram.sendMessage(chatId, sb.toString(), null);
     }
 
