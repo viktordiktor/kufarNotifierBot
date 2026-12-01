@@ -51,6 +51,9 @@ public class BotHandler {
     private static final String STEP_CITY_MANUAL = "CITY_MANUAL";
     private static final String STEP_WORDS = "WORDS";
     private static final String STEP_CONFIRM = "CONFIRM";
+    private static final String STEP_EDIT_NAME = "EDIT_NAME";
+    private static final String STEP_EDIT_WORDS = "EDIT_WORDS";
+    private static final String STEP_EDIT_PRICE = "EDIT_PRICE";
 
     private final TelegramClient telegram;
     private final ChatStateRepository states;
@@ -104,6 +107,8 @@ public class BotHandler {
         public String excludeWords;
         public String matchMode = "ANY";
         public Boolean searchInDescription = Boolean.TRUE;
+        /** Если задано — мастер не создаёт новую подписку, а обновляет эту. */
+        public Long editId;
     }
 
     // ---------------------------------------------------------------- updates
@@ -131,6 +136,9 @@ public class BotHandler {
             case STEP_PRICE -> applyPrice(chatId, text);
             case STEP_CITY_MANUAL -> applyCityName(chatId, text);
             case STEP_WORDS -> applyWords(chatId, text);
+            case STEP_EDIT_NAME -> applyNameEdit(chatId, text);
+            case STEP_EDIT_WORDS -> applyWordsEdit(chatId, text);
+            case STEP_EDIT_PRICE -> applyPriceEdit(chatId, text);
             case STEP_CONFIRM -> telegram.sendMessage(chatId,
                     "Нажмите «Сохранить» или «Отмена» на сообщении выше.", null);
             default -> telegram.sendMessage(chatId,
@@ -150,6 +158,8 @@ public class BotHandler {
             startWizard(chatId);
         } else if (data.equals("list")) {
             listSubscriptions(chatId);
+        } else if (data.startsWith("e:")) {
+            editCallback(chatId, data, messageId);
         } else if (data.equals("back:groups")) {
             showGroups(chatId);
         } else if (data.startsWith("g:")) {
@@ -192,6 +202,17 @@ public class BotHandler {
         } else if (data.equals("cancel")) {
             reset(chatId);
             telegram.sendMessage(chatId, "Отменено. /new — начать заново.", null);
+        } else if (data.startsWith("pause:")) {
+            long id = parseLong(data.substring(6), -1);
+            Optional<Subscription> found = subscriptions.find(id, chatId);
+            if (found.isPresent()) {
+                Subscription s = found.get();
+                if (s.isEnabled()) {
+                    s.setEnabled(false);
+                    subscriptions.save(s);
+                }
+                telegram.sendMessage(chatId, "⏸ Подписка #" + id + " на паузе. Включить — /list.", null);
+            }
         } else if (data.startsWith("tg:")) {
             toggleSubscription(chatId, parseLong(data.substring(3), -1));
         } else if (data.startsWith("del:")) {
@@ -459,6 +480,12 @@ public class BotHandler {
 
     private void afterFilters(long chatId) {
         Draft draft = draft(chatId);
+        if (draft.editId != null) {
+            // при правке остальные поля уже заполнены — сразу показываем сводку
+            saveState(chatId, STEP_CONFIRM, draft);
+            showSummary(chatId, draft);
+            return;
+        }
         if (draft.categoryId != null && draft.categoryId == KufarCatalog.CARS_CATEGORY) {
             saveState(chatId, STEP_YEAR_MILEAGE, draft);
             InlineKeyboard keyboard = InlineKeyboard.create()
@@ -628,6 +655,11 @@ public class BotHandler {
             draft.areaId = areaId;
             draft.regionId = city.get().regionId();
             draft.cityName = city.get().name();
+        }
+        if (draft.editId != null) {
+            saveState(chatId, STEP_CONFIRM, draft);
+            showSummary(chatId, draft);
+            return;
         }
         saveState(chatId, STEP_WORDS, draft);
         askWords(chatId);
@@ -800,6 +832,10 @@ public class BotHandler {
             reset(chatId);
             return;
         }
+        if (draft.editId != null) {
+            saveEdited(chatId, draft);
+            return;
+        }
         String name = buildName(draft);
         Subscription subscription = subscriptions.create(chatId, name, draft.categoryId,
                 draft.priceMin, draft.priceMax, draft.regionId, draft.areaId, draft.cityName,
@@ -845,7 +881,8 @@ public class BotHandler {
             InlineKeyboard keyboard = InlineKeyboard.create()
                     .row(InlineKeyboard.Button.callback(subscription.isEnabled() ? "⏸ Пауза" : "▶️ Включить",
                                     "tg:" + subscription.getId()),
-                            InlineKeyboard.Button.callback("🔍 Тест", "test:" + subscription.getId()),
+                            InlineKeyboard.Button.callback("✏️ Изменить", "e:m:" + subscription.getId()))
+                    .row(InlineKeyboard.Button.callback("🔍 Тест", "test:" + subscription.getId()),
                             InlineKeyboard.Button.callback("🗑 Удалить", "del:" + subscription.getId()));
             telegram.sendMessage(chatId, describe(subscription), keyboard);
         }
@@ -963,6 +1000,339 @@ public class BotHandler {
         sb.append("\n<i>Если объявление появилось раньше, чем вы создали подписку, "
                 + "бот его не пришлёт — при создании он запоминает текущую выдачу.</i>");
         telegram.sendMessage(chatId, sb.toString(), null);
+    }
+
+    // ---------------------------------------------------------------- редактирование
+
+    private void editCallback(long chatId, String data, long messageId) {
+        String[] parts = data.split(":");
+        if (parts.length < 3) {
+            return;
+        }
+        String operation = parts[1];
+        long subscriptionId = parseLong(parts[2], -1);
+        if (subscriptionId <= 0) {
+            return;
+        }
+        switch (operation) {
+            case "m" -> showEditMenu(chatId, subscriptionId, messageId);
+            case "f" -> startTextEdit(chatId, subscriptionId, parts.length > 3 ? parts[3] : "name");
+            case "g" -> startCityEdit(chatId, subscriptionId);
+            case "fl" -> startFiltersEdit(chatId, subscriptionId);
+            case "cat" -> startCategoryEdit(chatId, subscriptionId);
+            case "t" -> toggleEditFlag(chatId, subscriptionId, parts.length > 3 ? parts[3] : "mode", messageId);
+            case "s" -> setInterval(chatId, subscriptionId, (int) parseLong(parts[3], 120), messageId);
+            default -> {
+            }
+        }
+    }
+
+    private void showEditMenu(long chatId, long subscriptionId, long messageId) {
+        Optional<Subscription> found = subscriptions.find(subscriptionId, chatId);
+        if (found.isEmpty()) {
+            telegram.sendMessage(chatId, "Подписка не найдена.", null);
+            return;
+        }
+        Subscription s = found.get();
+        String id = String.valueOf(s.getId());
+        String text = "✏️ <b>Редактирование #" + id + "</b>\n\n" + describe(s) + "\n\nЧто меняем?";
+
+        List<InlineKeyboard.Button> intervalButtons = new ArrayList<>();
+        for (int seconds : new int[]{60, 120, 300, 600}) {
+            intervalButtons.add(InlineKeyboard.Button.callback(
+                    (s.getIntervalSeconds() == seconds ? "✅ " : "") + (seconds / 60) + "м",
+                    "e:s:" + id + ":" + seconds));
+        }
+
+        InlineKeyboard keyboard = InlineKeyboard.create()
+                .row(InlineKeyboard.Button.callback("🔤 Слова", "e:f:" + id + ":words"),
+                        InlineKeyboard.Button.callback("💰 Цена", "e:f:" + id + ":price"))
+                .row(InlineKeyboard.Button.callback("📍 Город", "e:g:" + id),
+                        InlineKeyboard.Button.callback("🎛 Фильтры", "e:fl:" + id))
+                .row(InlineKeyboard.Button.callback(
+                                s.isAllWordsMode() ? "🔁 Все слова" : "🔁 Любое слово", "e:t:" + id + ":mode"),
+                        InlineKeyboard.Button.callback(
+                                s.isSearchInDescription() ? "📄 Название + описание" : "📝 Только название",
+                                "e:t:" + id + ":scope"))
+                .row(intervalButtons)
+                .row(InlineKeyboard.Button.callback("✏️ Название", "e:f:" + id + ":name"),
+                        InlineKeyboard.Button.callback("🗂 Категория", "e:cat:" + id))
+                .row(InlineKeyboard.Button.callback("← К списку", "list"));
+
+        if (messageId > 0 && telegram.editMessageText(chatId, messageId, text, keyboard)) {
+            return;
+        }
+        telegram.sendMessage(chatId, text, keyboard);
+    }
+
+    /** Черновик, заполненный текущими значениями подписки (для правки). */
+    private Draft draftFrom(Subscription s) {
+        Draft draft = new Draft();
+        draft.editId = s.getId();
+        draft.categoryId = s.getCategoryId();
+        draft.categoryName = KufarCatalog.categoryName(s.getCategoryId());
+        draft.filters = new LinkedHashMap<>(FilterParams.decode(s.getFilters()));
+        draft.yearFrom = s.getYearFrom();
+        draft.yearTo = s.getYearTo();
+        draft.mileageMax = s.getMileageMax();
+        draft.priceMin = s.getPriceMin();
+        draft.priceMax = s.getPriceMax();
+        draft.regionId = s.getRegionId();
+        draft.areaId = s.getAreaId();
+        draft.cityName = s.getCityName();
+        draft.query = s.getQuery();
+        draft.includeWords = s.getIncludeWords();
+        draft.excludeWords = s.getExcludeWords();
+        draft.matchMode = s.isAllWordsMode() ? "ALL" : "ANY";
+        draft.searchInDescription = s.isSearchInDescription();
+        return draft;
+    }
+
+    private void startTextEdit(long chatId, long subscriptionId, String field) {
+        Optional<Subscription> found = subscriptions.find(subscriptionId, chatId);
+        if (found.isEmpty()) {
+            return;
+        }
+        Subscription s = found.get();
+        String step;
+        String current;
+        String hint;
+        switch (field) {
+            case "name" -> {
+                step = STEP_EDIT_NAME;
+                current = s.getName();
+                hint = "Новое название подписки:";
+            }
+            case "words" -> {
+                step = STEP_EDIT_WORDS;
+                current = s.getIncludeWords() == null ? "—" : s.getIncludeWords();
+                hint = "Слова через запятую, исключения после <code>|</code>:\n"
+                        + "<code>adidas, new balance | копия</code>\n\n"
+                        + "Отправьте <code>-</code>, чтобы убрать слова.";
+            }
+            default -> {
+                step = STEP_EDIT_PRICE;
+                current = priceText(s.getPriceMin(), s.getPriceMax());
+                hint = "Цена: <code>100-500</code>, <code>от 300</code>, <code>до 1000</code> или <code>-</code>";
+            }
+        }
+        saveState(chatId, step, draftFrom(s));
+        telegram.sendMessage(chatId, "<b>Сейчас:</b> " + AdFormatter.escape(current) + "\n\n" + hint
+                + "\n\n/cancel — отмена", null);
+    }
+
+    private void startCityEdit(long chatId, long subscriptionId) {
+        Optional<Subscription> found = subscriptions.find(subscriptionId, chatId);
+        if (found.isEmpty()) {
+            return;
+        }
+        saveState(chatId, STEP_CITY, draftFrom(found.get()));
+        askCity(chatId);
+    }
+
+    private void startFiltersEdit(long chatId, long subscriptionId) {
+        Optional<Subscription> found = subscriptions.find(subscriptionId, chatId);
+        if (found.isEmpty()) {
+            return;
+        }
+        Draft draft = draftFrom(found.get());
+        draft.filterIndex = 0;
+        saveState(chatId, STEP_FILTER, draft);
+        showFilter(chatId, 0);
+    }
+
+    private void startCategoryEdit(long chatId, long subscriptionId) {
+        Optional<Subscription> found = subscriptions.find(subscriptionId, chatId);
+        if (found.isEmpty()) {
+            return;
+        }
+        Draft draft = draftFrom(found.get());
+        draft.filters = new LinkedHashMap<>();
+        draft.filterIndex = 0;
+        saveState(chatId, STEP_GROUP, draft);
+        showGroups(chatId);
+    }
+
+    private void toggleEditFlag(long chatId, long subscriptionId, String field, long messageId) {
+        Optional<Subscription> found = subscriptions.find(subscriptionId, chatId);
+        if (found.isEmpty()) {
+            return;
+        }
+        Subscription s = found.get();
+        if ("mode".equals(field)) {
+            s.setMatchMode(s.isAllWordsMode() ? "ANY" : "ALL");
+        } else {
+            s.setSearchInDescription(!s.isSearchInDescription());
+        }
+        subscriptions.save(s);
+        showEditMenu(chatId, s.getId(), messageId);
+    }
+
+    private void setInterval(long chatId, long subscriptionId, int seconds, long messageId) {
+        Optional<Subscription> found = subscriptions.find(subscriptionId, chatId);
+        if (found.isEmpty()) {
+            return;
+        }
+        Subscription s = found.get();
+        s.setIntervalSeconds(Math.max(60, seconds));
+        s.setLastCheckedAt(null);
+        subscriptions.save(s);
+        showEditMenu(chatId, s.getId(), messageId);
+    }
+
+    private void applyNameEdit(long chatId, String text) {
+        Optional<Subscription> found = edited(chatId);
+        if (found.isEmpty()) {
+            return;
+        }
+        String name = text.trim();
+        if (name.isEmpty()) {
+            telegram.sendMessage(chatId, "Название не может быть пустым.", null);
+            return;
+        }
+        Subscription s = found.get();
+        s.setName(name.length() > 90 ? name.substring(0, 90) : name);
+        subscriptions.save(s);
+        finishEdit(chatId, s);
+    }
+
+    private void applyWordsEdit(long chatId, String text) {
+        Optional<Subscription> found = edited(chatId);
+        if (found.isEmpty()) {
+            return;
+        }
+        Subscription s = found.get();
+        String trimmed = text.trim();
+        if (trimmed.equals("-") || trimmed.isEmpty() || trimmed.equals("пропустить")) {
+            s.setQuery(null);
+            s.setIncludeWords(null);
+            s.setExcludeWords(null);
+        } else {
+            String[] halves = trimmed.split("\\|", 2);
+            String include = halves[0].trim();
+            String exclude = halves.length > 1 ? halves[1].trim() : "";
+            List<String> tokens = AdMatcher.tokenize(include);
+            s.setIncludeWords(tokens.isEmpty() ? null : String.join(", ", tokens));
+            s.setQuery(AdMatcher.queryFor(tokens, s.isAllWordsMode()));
+            s.setExcludeWords(exclude.isEmpty() ? null : String.join(", ", AdMatcher.tokenize(exclude)));
+        }
+        subscriptions.save(s);
+        finishEdit(chatId, s);
+    }
+
+    private void applyPriceEdit(long chatId, String text) {
+        Optional<Subscription> found = edited(chatId);
+        if (found.isEmpty()) {
+            return;
+        }
+        Long[] range = parsePrice(text);
+        if (range == null) {
+            telegram.sendMessage(chatId, "Не разобрал цену. Примеры: <code>100-500</code>, "
+                    + "<code>от 300</code>, <code>до 1000</code>, <code>-</code>", null);
+            return;
+        }
+        Subscription s = found.get();
+        s.setPriceMin(range[0]);
+        s.setPriceMax(range[1]);
+        subscriptions.save(s);
+        finishEdit(chatId, s);
+    }
+
+    /** Подписка, которую сейчас правим (по черновику в состоянии чата). */
+    private Optional<Subscription> edited(long chatId) {
+        Draft draft = draft(chatId);
+        if (draft.editId == null) {
+            telegram.sendMessage(chatId, "Сессия правки истекла. Откройте /list → «✏️ Изменить».", null);
+            reset(chatId);
+            return Optional.empty();
+        }
+        Optional<Subscription> found = subscriptions.find(draft.editId, chatId);
+        if (found.isEmpty()) {
+            telegram.sendMessage(chatId, "Подписка не найдена.", null);
+            reset(chatId);
+        }
+        return found;
+    }
+
+    private void finishEdit(long chatId, Subscription s) {
+        reset(chatId);
+        telegram.sendMessage(chatId, "✅ Изменения сохранены.", null);
+        showEditMenu(chatId, s.getId(), 0);
+    }
+
+    private Long[] parsePrice(String text) {
+        String raw = text.toLowerCase().replace(" ", "").replace("руб", "").replace("byn", "");
+        if (raw.equals("-") || raw.isEmpty() || raw.equals("пропустить")) {
+            return new Long[]{null, null};
+        }
+        Long min = null;
+        Long max = null;
+        boolean any = false;
+        if (raw.startsWith("от")) {
+            long value = parseLong(raw.substring(2), -1);
+            if (value >= 0) {
+                min = value;
+                any = true;
+            }
+        } else if (raw.startsWith("до")) {
+            long value = parseLong(raw.substring(2), -1);
+            if (value >= 0) {
+                max = value;
+                any = true;
+            }
+        } else if (raw.contains("-")) {
+            String[] halves = raw.split("-", 2);
+            long from = parseLong(halves[0], -1);
+            long to = parseLong(halves[1], -1);
+            if (from >= 0) {
+                min = from;
+                any = true;
+            }
+            if (to >= 0) {
+                max = to;
+                any = true;
+            }
+        } else {
+            long value = parseLong(raw, -1);
+            if (value >= 0) {
+                max = value;
+                any = true;
+            }
+        }
+        return any ? new Long[]{min, max} : null;
+    }
+
+    /** Записывает правки из мастера в существующую подписку. */
+    private void saveEdited(long chatId, Draft draft) {
+        Optional<Subscription> found = subscriptions.find(draft.editId, chatId);
+        if (found.isEmpty()) {
+            telegram.sendMessage(chatId, "Подписка не найдена.", null);
+            reset(chatId);
+            return;
+        }
+        Subscription s = found.get();
+        s.setCategoryId(draft.categoryId);
+        s.setPriceMin(draft.priceMin);
+        s.setPriceMax(draft.priceMax);
+        s.setRegionId(draft.regionId);
+        s.setAreaId(draft.areaId);
+        s.setCityName(draft.cityName);
+        s.setQuery(draft.query);
+        s.setIncludeWords(draft.includeWords);
+        s.setExcludeWords(draft.excludeWords);
+        s.setMatchMode("ALL".equals(draft.matchMode) ? "ALL" : "ANY");
+        s.setSearchInDescription(draft.searchInDescription == null || draft.searchInDescription);
+        s.setFilters(FilterParams.encode(draft.filters));
+        s.setYearFrom(draft.yearFrom);
+        s.setYearTo(draft.yearTo);
+        s.setMileageMax(draft.mileageMax);
+        // Фильтры изменились — заново запоминаем текущую выдачу, чтобы не завалить чат догоном.
+        s.setBaselineDone(false);
+        subscriptions.save(s);
+        reset(chatId);
+        telegram.sendMessage(chatId, "✅ Подписка #" + s.getId() + " обновлена. "
+                + "Сейчас заново запомню текущую выдачу, дальше — только новые.", null);
+        showEditMenu(chatId, s.getId(), 0);
     }
 
     private void sendStats(long chatId) {

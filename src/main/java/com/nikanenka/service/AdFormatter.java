@@ -18,9 +18,24 @@ public class AdFormatter {
     private static final int MAX_DESCRIPTION = 320;
 
     public String caption(KufarAd ad, Subscription subscription) {
+        return caption(ad, subscription, null);
+    }
+
+    /**
+     * @param marketMedian медиана цен по текущей выдаче (в копейках) — для метки «ниже рынка»
+     */
+    public String caption(KufarAd ad, Subscription subscription, Long marketMedian) {
         StringBuilder sb = new StringBuilder();
         sb.append("🆕 <b>").append(escape(ad.title())).append("</b>\n\n");
-        sb.append("💰 ").append(escape(ad.priceLabel())).append('\n');
+        sb.append("💰 ").append(escape(ad.priceLabel()));
+        if (marketMedian != null && ad.priceByn() != null && ad.priceByn() > 0) {
+            int discount = PriceStats.discountPercent(ad.priceByn(), marketMedian);
+            if (discount >= 15) {
+                sb.append("  🔥 <b>на ").append(discount).append("% ниже рынка</b>")
+                        .append(" (медиана ").append(KufarAd.formatByn(marketMedian)).append(" BYN)");
+            }
+        }
+        sb.append('\n');
 
         String location = location(ad);
         if (!location.isBlank()) {

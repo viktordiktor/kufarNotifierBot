@@ -123,6 +123,8 @@ public class PollingService {
         if (matched.isEmpty()) {
             return;
         }
+        // Медиана по текущей выдаче — чтобы в уведомлении отметить «дырку в рынке».
+        Long marketMedian = PriceStats.medianByn(ads, 20);
 
         // Свежие идут сверху — отправляем в хронологическом порядке.
         List<KufarAd> ordered = new ArrayList<>(matched);
@@ -133,7 +135,7 @@ public class PollingService {
             if (sent >= MAX_NOTIFICATIONS_PER_CHECK) {
                 break;
             }
-            notifyAd(subscription.getChatId(), subscription, ad);
+            notifyAd(subscription.getChatId(), subscription, ad, marketMedian);
             sent++;
         }
         if (ordered.size() > sent) {
@@ -167,15 +169,19 @@ public class PollingService {
         log.info("Базовая линия подписки {}: {} объявлений", subscription.getId(), ads.size());
     }
 
-    private void notifyAd(long chatId, Subscription subscription, KufarAd ad) {
-        String caption = formatter.caption(ad, subscription);
+    private void notifyAd(long chatId, Subscription subscription, KufarAd ad, Long marketMedian) {
+        String caption = formatter.caption(ad, subscription, marketMedian);
+        // Пауза под рукой: увидел объявление и понял, что дальше не нужно.
+        com.nikanenka.telegram.InlineKeyboard keyboard = com.nikanenka.telegram.InlineKeyboard.create()
+                .row(com.nikanenka.telegram.InlineKeyboard.Button.callback(
+                        "⏸ Пауза подписки", "pause:" + subscription.getId()));
         String image = ad.mainImage();
         if (image != null) {
-            if (telegram.sendPhoto(chatId, image, caption, null).isPresent()) {
+            if (telegram.sendPhoto(chatId, image, caption, keyboard).isPresent()) {
                 return;
             }
             log.debug("Не удалось отправить фото, отправляю текст: {}", ad.id());
         }
-        telegram.sendMessage(chatId, caption, null);
+        telegram.sendMessage(chatId, caption, keyboard);
     }
 }

@@ -51,8 +51,17 @@ public record KufarAd(
         return "Договорная";
     }
 
+    /** Копейки → "66 134,20" (для переиспользования вне объявления). */
+    public static String formatByn(long minorUnits) {
+        return formatStatic(minorUnits);
+    }
+
     /** Копейки → "66 134,20" (разделитель разрядов — пробел, дробная часть — запятая). */
     private String format(long minorUnits) {
+        return formatStatic(minorUnits);
+    }
+
+    private static String formatStatic(long minorUnits) {
         long absolute = Math.abs(minorUnits);
         long whole = absolute / 100;
         long cents = absolute % 100;

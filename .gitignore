@@ -21,3 +21,6 @@ live-log.txt
 
 # Секреты
 .env
+
+# временный файл сообщения коммита
+.git-commit-msg.txt
