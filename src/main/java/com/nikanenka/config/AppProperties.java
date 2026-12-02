@@ -43,6 +43,7 @@ public class AppProperties {
         private int comparableMinSamples = 5;
         private int comparableCacheHours = 6;
         private int comparableMaxTokens = 3;
+        private int comparableMinTokens = 2;
 
         public boolean isComparablePriceEnabled() {
             return comparablePriceEnabled;
@@ -74,6 +75,14 @@ public class AppProperties {
 
         public void setComparableMaxTokens(int comparableMaxTokens) {
             this.comparableMaxTokens = comparableMaxTokens;
+        }
+
+        public int getComparableMinTokens() {
+            return comparableMinTokens;
+        }
+
+        public void setComparableMinTokens(int comparableMinTokens) {
+            this.comparableMinTokens = comparableMinTokens;
         }
     }
 

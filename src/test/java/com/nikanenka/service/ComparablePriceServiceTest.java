@@ -28,8 +28,28 @@ class ComparablePriceServiceTest {
         @Override
         public List<KufarAd> search(SearchCriteria criteria) {
             calls++;
-            return response;
+            String query = criteria.query();
+            if (query == null || query.isBlank()) {
+                return response;
+            }
+            // как kufar: все слова запроса должны присутствовать
+            String[] words = query.toLowerCase().split(" ");
+            return response.stream().filter(ad -> {
+                String title = ad.title().toLowerCase();
+                for (String word : words) {
+                    if (!title.contains(word)) {
+                        return false;
+                    }
+                }
+                return true;
+            }).toList();
         }
+    }
+
+    private KufarAd adWithYear(long id, String title, Long priceByn, String year) {
+        return new KufarAd(id, title, "", priceByn, null, "BYR", 2010, "Легковые авто",
+                "Минск", "Минск", Instant.now(), "https://www.kufar.by/item/" + id,
+                List.of(), "Иван", false, Map.of("regdate", year));
     }
 
     private KufarAd ad(long id, String title, Long priceByn) {
@@ -89,6 +109,59 @@ class ComparablePriceServiceTest {
     }
 
     @Test
+    void comparesCarsOnlyWithinSameEra() {
+        // Passat B4 (1995) и B8 (2019) — разные рынки, год должен их разделить
+        FakeApi api = new FakeApi(List.of(
+                adWithYear(1, "Volkswagen Passat B4", 700000L, "1995"),
+                adWithYear(2, "Volkswagen Passat B4", 750000L, "1996"),
+                adWithYear(3, "Volkswagen Passat B4", 800000L, "1997"),
+                adWithYear(4, "Volkswagen Passat B8", 2000000L, "2019")));
+
+        Optional<ComparablePriceService.ComparablePrice> price = service(api, 3)
+                .estimate(adWithYear(99, "Volkswagen Passat B4", 600000L, "1995"), 2010, null);
+
+        assertThat(price).isPresent();
+        assertThat(price.get().medianByn()).as("медиана только по своей эпохе").isEqualTo(750000L);
+        assertThat(price.get().sampleSize()).isEqualTo(3);
+    }
+
+    @Test
+    void ignoresItemsSoldForParts() {
+        FakeApi api = new FakeApi(List.of(
+                ad(1, "Морозильник Bosch", 40000L),
+                ad(2, "Морозильник Bosch", 42000L),
+                ad(3, "Морозильник Bosch", 44000L)));
+
+        // «на запчасти» — это не товар, сравнение дало бы ложную выгоду
+        assertThat(service(api, 3).estimate(
+                ad(99, "Морозильник Bosch б/у на запчасти", 5000L), 15020, null)).isEmpty();
+    }
+
+    @Test
+    void requiresAtLeastTwoMeaningfulTokens() {
+        FakeApi api = new FakeApi(List.of(
+                ad(1, "Стиральная машина Bosch", 40000L),
+                ad(2, "Стиральная машина Bosch", 42000L),
+                ad(3, "Стиральная машина Bosch", 44000L)));
+
+        // в названии только бренд — сравнение слишком грубое, метку не ставим
+        assertThat(service(api, 3).estimate(ad(99, "Bosch", 5000L), 15040, null)).isEmpty();
+    }
+
+    @Test
+    void doesNotFallBackToBrandOnly() {
+        FakeApi api = new FakeApi(List.of(
+                ad(1, "Balenciaga Runner", 25000L),
+                ad(2, "Balenciaga Runner", 26000L),
+                ad(3, "Balenciaga Runner", 24000L)));
+
+        // «Ranner» — опечатка, по двум словам ничего не найдётся;
+        // откатываться на один бренд нельзя, иначе сравниваем с чужими моделями
+        assertThat(service(api, 3).estimate(ad(99, "Balenciaga Ranner", 17000L), 19020, null))
+                .isEmpty();
+    }
+
+    @Test
     void extractsModelTokensFromTitle() {
         assertThat(ComparablePriceService.modelTokens(
                 "Кроссовки Nike Air Force 1 размер 42 оригинал"))
@@ -97,6 +170,38 @@ class ComparablePriceServiceTest {
                 .isEmpty();
         assertThat(ComparablePriceService.modelTokens("Toyota Corolla 2026"))
                 .containsExactly("toyota", "corolla");
+    }
+
+    @Test
+    void handlesNotOnlyShoes() {
+        // стиралка: тип и состояние вычищены, остаётся бренд
+        assertThat(ComparablePriceService.modelTokens(
+                "Стиральная машина BOSCH рабочая вертик. на 4,5 кг",
+                "Техника для стирки и ухода за одеждой"))
+                .containsExactly("bosch");
+
+        // наушники с артикулом: T13 и ANC остаются значимыми
+        assertThat(ComparablePriceService.modelTokens(
+                "Наушники QCY T13 ANC НОВЫЕ ЗАПЕЧАТАНЫ ДОСТАВКА", "Наушники"))
+                .containsExactly("qcy", "t13", "anc");
+
+        // холодильник: дефис в артикуле превращается в пробел, код сохраняется
+        assertThat(ComparablePriceService.modelTokens(
+                "Холодильник DAEWOO FN-15B2B", "Крупная техника для кухни"))
+                .containsExactly("daewoo", "15b2b");
+
+        // авто: год, объём и коробка не мешают
+        assertThat(ComparablePriceService.modelTokens(
+                "Toyota Corolla 2026 1.6 автомат", "Легковые авто"))
+                .containsExactly("toyota", "corolla");
+    }
+
+    @Test
+    void stripsCategoryNameWords() {
+        // «Мужская обувь» не должна попадать в поисковый запрос
+        assertThat(ComparablePriceService.modelTokens(
+                "Мужская обувь Nike Air Force", "Мужская обувь"))
+                .containsExactly("nike", "air", "force");
     }
 
     @Test

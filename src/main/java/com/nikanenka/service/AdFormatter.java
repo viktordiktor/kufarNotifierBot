@@ -34,7 +34,8 @@ public class AdFormatter {
             if (discount >= 15) {
                 sb.append("  🔥 <b>на ").append(discount).append("% ниже рынка</b>")
                         .append(" (медиана ").append(KufarAd.formatByn(comparable.medianByn()))
-                        .append(" BYN по ").append(comparable.sampleSize()).append(" похожим)");
+                        .append(" BYN по ").append(comparable.sampleSize())
+                        .append(" похожим: ").append(escape(comparable.query())).append(')');
             }
         }
         sb.append('\n');

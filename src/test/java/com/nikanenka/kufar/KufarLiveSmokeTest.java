@@ -141,27 +141,32 @@ class KufarLiveSmokeTest {
                         .append("причины отказа: ").append(matcher.explain(shoes, ad)).append(NL);
             }
 
-            // сравнение с «такими же» объявлениями (по модели)
+            // сравнение с «такими же» на разных категориях: обувь, стиралки, наушники, авто, холодильники
             com.nikanenka.service.ComparablePriceService comparables =
                     new com.nikanenka.service.ComparablePriceService(api, props);
-            List<KufarAd> feed = api.search(new SearchCriteria(19020, null, null, null, 7, null, 20));
-            report.append(NL).append("== Сравнение с «такими же» (мужская обувь, Минск) ==").append(NL);
-            int checked = 0;
-            for (KufarAd sample : feed) {
-                if (checked >= 3 || sample.priceByn() == null) {
-                    continue;
+            int[][] niches = {{19020, 0}, {15040, 0}, {5100, 0}, {2010, 0}, {15020, 0}};
+            report.append(NL).append("== Сравнение с «такими же» по категориям ==").append(NL);
+            for (int[] niche : niches) {
+                int category = niche[0];
+                List<KufarAd> feed = api.search(new SearchCriteria(category, null, null, null, null, null, 8));
+                report.append("-- ").append(KufarCatalog.categoryName(category)).append(NL);
+                int shown = 0;
+                for (KufarAd sample : feed) {
+                    if (shown >= 2 || sample.priceByn() == null) {
+                        continue;
+                    }
+                    var comparable = comparables.estimate(sample, category, null);
+                    report.append("   • ").append(sample.title()).append(" — ").append(sample.priceLabel());
+                    if (comparable.isPresent()) {
+                        report.append(" | медиана ").append(KufarAd.formatByn(comparable.get().medianByn()))
+                                .append(" по ").append(comparable.get().sampleSize())
+                                .append(" похожим (запрос: ").append(comparable.get().query()).append(')');
+                    } else {
+                        report.append(" | похожих не набралось");
+                    }
+                    report.append(NL);
+                    shown++;
                 }
-                var comparable = comparables.estimate(sample, 19020, null);
-                report.append("• ").append(sample.title()).append(" — ").append(sample.priceLabel());
-                if (comparable.isPresent()) {
-                    report.append(" | медиана ").append(KufarAd.formatByn(comparable.get().medianByn()))
-                            .append(" BYN по ").append(comparable.get().sampleSize())
-                            .append(" похожим (запрос: ").append(comparable.get().query()).append(')');
-                } else {
-                    report.append(" | похожих не набралось");
-                }
-                report.append(NL);
-                checked++;
             }
 
             report.append(NL).append("итого запросов=").append(http.requestCount())
