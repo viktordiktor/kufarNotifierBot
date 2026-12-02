@@ -184,6 +184,26 @@ class KufarLiveSmokeTest {
                         .append(" BYN по ").append(bugComparable.get().sampleSize()).append(" похожим")
                         .append(NL);
             }
+            // реальное объявление: у него есть id модели и памяти — точный путь
+            List<KufarAd> phones = api.search(new SearchCriteria(17010, "iphone 12 pro",
+                    null, null, null, null, 5));
+            for (KufarAd realPhone : phones) {
+                if (realPhone.priceByn() == null) {
+                    continue;
+                }
+                report.append("реальное: ").append(realPhone.title()).append(" — ")
+                        .append(realPhone.priceLabel())
+                        .append(" | модель=").append(realPhone.attribute("phones_model"))
+                        .append(", память=").append(realPhone.attribute("phablet_phones_memory"));
+                var realComparable = comparables.estimate(realPhone, 17010, null);
+                report.append(" → ").append(realComparable
+                        .map(c -> "медиана " + KufarAd.formatByn(c.medianByn()) + " по "
+                                + c.sampleSize() + " (база: " + c.query() + ")")
+                        .orElse("нет данных"));
+                report.append(NL);
+                break;
+            }
+
             KufarAd proCase = new KufarAd(999_999_998L, "iPhone 13 Pro 256gb", "", 120000L, null, "BYR",
                     17010, "Мобильные телефоны", "Минск", "Минск", java.time.Instant.now(),
                     "https://www.kufar.by/item/999999998", List.of(), "", false, Map.of());

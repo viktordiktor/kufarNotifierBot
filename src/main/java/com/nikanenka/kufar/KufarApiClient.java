@@ -142,6 +142,8 @@ public class KufarApiClient {
         String region = null;
         String seller = null;
         Map<String, String> attributes = new LinkedHashMap<>();
+        Map<String, String> attributeIds = new LinkedHashMap<>();
+        Map<String, String> attributeCodes = new LinkedHashMap<>();
 
         for (JsonNode p : ad.path("ad_parameters")) {
             String name = text(p, "p");
@@ -149,6 +151,11 @@ public class KufarApiClient {
                 continue;
             }
             attributes.put(name, paramText(p));
+            attributeIds.put(name, joinValues(p.get("v")));
+            String code = text(p, "pu");
+            if (!code.isBlank()) {
+                attributeCodes.put(name, code);
+            }
             switch (name) {
                 case "category" -> {
                     categoryName = paramText(p);
@@ -193,7 +200,9 @@ public class KufarApiClient {
                 images,
                 seller,
                 ad.path("company_ad").asBoolean(false),
-                attributes
+                attributes,
+                attributeIds,
+                attributeCodes
         );
     }
 

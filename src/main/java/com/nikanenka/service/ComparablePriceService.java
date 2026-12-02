@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -104,6 +105,19 @@ public class ComparablePriceService {
             "запчаст", "не работает", "нерабоч", "под ремонт", "на ремонт", "разборк",
             "broken", "for parts", "на донора", "требует ремонта");
 
+    /** Модель телефона в структурированном виде — точнее любого разбора названия. */
+    private static final String PHONE_MODEL_PARAM = "phones_model";
+
+    /**
+     * Параметры, которые определяют «тот же товар». Если у нашего объявления значение
+     * есть, то у кандидата оно должно совпадать точно: iPhone 12 Pro 256 ГБ не должен
+     * сравниваться ни с 128 ГБ, ни с обычным iPhone 12, ни с Pro Max.
+     */
+    private static final List<String> IDENTITY_PARAMS = List.of(
+            "phones_model",
+            "phablet_phones_memory",
+            "computers_laptop_processor");
+
     private final KufarApiClient apiClient;
     private final AppProperties properties;
     private final Map<String, CacheEntry> cache = new ConcurrentHashMap<>();
@@ -135,13 +149,33 @@ public class ComparablePriceService {
                 return Optional.empty();
             }
         }
-        List<String> tokens = modelTokens(ad.title(), ad.categoryName());
+        // Точный путь: у объявления есть id модели/памяти/бренда — фильтруем на стороне
+        // kufar. Это единственный способ сравнить «Айфон 12 про 256 гб» с «iPhone 12 Pro
+        // 256GB»: в заголовках разные слова, а параметр модели у них один и тот же.
+        Map<String, List<String>> serverFilters = new LinkedHashMap<>();
+        for (String identityParam : IDENTITY_PARAMS) {
+            addServerFilter(ad, identityParam, serverFilters);
+        }
+        addServerFilter(ad, brandKey(ad), serverFilters);
+        boolean exactByIdentity = !serverFilters.isEmpty();
+
+        String modelLabel = ad.attribute(PHONE_MODEL_PARAM).trim();
+        boolean titleBased = !exactByIdentity && modelLabel.isBlank();
+        List<String> tokens = titleBased
+                ? modelTokens(ad.title(), ad.categoryName())
+                : modelWords(modelLabel.isBlank() ? ad.title() : modelLabel);
         // Одно слово (обычно бренд) — слишком грубое сравнение: попадёт другая модель
         // того же бренда, и метка соврёт. Лучше промолчать.
-        if (tokens.size() < Math.max(1, config.getComparableMinTokens())) {
+        if (tokens.isEmpty() && !exactByIdentity) {
+            return Optional.empty();
+        }
+        if (titleBased && tokens.size() < Math.max(1, config.getComparableMinTokens())) {
             return Optional.empty();
         }
         int maxTokens = Math.max(1, config.getComparableMaxTokens());
+        if (!titleBased) {
+            maxTokens = Math.max(maxTokens, 4); // «iPhone 12 Pro Max» — четыре слова
+        }
         List<String> keyTokens = tokens.subList(0, Math.min(maxTokens, tokens.size()));
         String cacheKey = categoryId + "|" + regionId + "|" + String.join(" ", keyTokens);
 
@@ -151,50 +185,161 @@ public class ComparablePriceService {
         }
 
         int minSamples = Math.max(3, config.getComparableMinSamples());
-        // Откатываемся не ниже минимума: сравнение «просто по бренду» слишком грубое.
-        int minTokens = Math.max(1, config.getComparableMinTokens());
-        for (int take = keyTokens.size(); take >= minTokens; take--) {
-            List<String> used = keyTokens.subList(0, take);
-            String query = String.join(" ", used);
-            List<KufarAd> found = apiClient.search(
-                    new SearchCriteria(categoryId, query, null, null, regionId, null, 50));
-            Integer adYear = ad.intAttribute("regdate");
-            List<KufarAd> similar = new ArrayList<>();
-            for (KufarAd candidate : found) {
-                if (candidate.id() == ad.id()) {
-                    continue;
-                }
-                if (candidate.priceByn() == null || candidate.priceByn() <= 0) {
-                    continue;
-                }
-                if (!hasAllTokens(candidate.title(), used)) {
-                    continue;
-                }
-                // Для авто год решает всё: Passat B4 и Passat B8 — разные рынки.
-                if (!sameEra(adYear, candidate.intAttribute("regdate"))) {
-                    continue;
-                }
-                similar.add(candidate);
-            }
-            Long median = PriceStats.medianByn(similar, minSamples);
-            if (median != null) {
-                ComparablePrice price = new ComparablePrice(median, similar.size(), query);
-                log.debug("Медиана '{}' по {} похожим: {}", query, similar.size(), median);
-                cache.put(cacheKey, new CacheEntry(price, System.currentTimeMillis()));
-                return Optional.of(price);
+        Optional<ComparablePrice> result;
+        if (exactByIdentity) {
+            // База — то, что реально ушло фильтром в kufar: модель и объём памяти.
+            result = searchAndMedian(ad, categoryId, regionId, null, serverFilters, null,
+                    identityBasis(ad), minSamples);
+        } else {
+            result = Optional.empty();
+            // Откатываемся не ниже минимума: сравнение «просто по бренду» слишком грубое.
+            int minTokens = Math.max(1, config.getComparableMinTokens());
+            for (int take = keyTokens.size(); take >= minTokens && result.isEmpty(); take--) {
+                List<String> used = keyTokens.subList(0, take);
+                String query = String.join(" ", used);
+                result = searchAndMedian(ad, categoryId, regionId, query,
+                        Map.of(), used, query, minSamples);
             }
         }
-        // Negative-кэш: не долбим kufar повторно теми же запросами.
-        cache.put(cacheKey, new CacheEntry(null, System.currentTimeMillis()));
+        cache.put(cacheKey, new CacheEntry(result.orElse(null), System.currentTimeMillis()));
         if (cache.size() > 1000) {
             cache.clear();
         }
-        return Optional.empty();
+        result.ifPresent(price -> log.debug("Медиана '{}' по {} похожим: {}",
+                price.query(), price.sampleSize(), price.medianByn()));
+        return result;
+    }
+
+    /** Подпись базы сравнения для точного пути: «iPhone 12 Pro · 128 ГБ». */
+    static String identityBasis(KufarAd ad) {
+        List<String> parts = new ArrayList<>();
+        for (String key : IDENTITY_PARAMS) {
+            String label = ad.attribute(key).trim();
+            if (!label.isBlank()) {
+                parts.add(label);
+            }
+        }
+        String brandKey = brandKey(ad);
+        if (brandKey != null) {
+            String brand = ad.attribute(brandKey).trim();
+            if (!brand.isBlank() && parts.stream().noneMatch(p -> p.equalsIgnoreCase(brand))) {
+                parts.add(0, brand);
+            }
+        }
+        return parts.isEmpty() ? "точная модель" : String.join(" · ", parts);
+    }
+
+    private Optional<ComparablePrice> searchAndMedian(KufarAd ad, Integer categoryId, Integer regionId,
+                                                      String query,
+                                                      Map<String, List<String>> serverFilters,
+                                                      List<String> titleTokens,
+                                                      String basis,
+                                                      int minSamples) {
+        SearchCriteria criteria = new SearchCriteria(categoryId, query, null, null, regionId, null, 50,
+                serverFilters);
+        List<KufarAd> found = apiClient.search(criteria);
+        Integer adYear = ad.intAttribute("regdate");
+        List<KufarAd> similar = new ArrayList<>();
+        for (KufarAd candidate : found) {
+            if (candidate.id() == ad.id()) {
+                continue;
+            }
+            if (candidate.priceByn() == null || candidate.priceByn() <= 0) {
+                continue;
+            }
+            if (!sameIdentity(ad, candidate)) {
+                continue;
+            }
+            if (titleTokens != null && !hasAllTokens(candidate.title(), titleTokens)) {
+                continue;
+            }
+            // Для авто год решает всё: Passat B4 и Passat B8 — разные рынки.
+            if (!sameEra(adYear, candidate.intAttribute("regdate"))) {
+                continue;
+            }
+            similar.add(candidate);
+        }
+        Long median = PriceStats.medianByn(similar, minSamples);
+        if (median == null) {
+            return Optional.empty();
+        }
+        return Optional.of(new ComparablePrice(median, similar.size(), basis));
+    }
+
+    /** Добавляет фильтр по id параметра, если kufar дал и код (pu), и значение (v). */
+    private static void addServerFilter(KufarAd ad, String paramName, Map<String, List<String>> target) {
+        if (paramName == null || paramName.isBlank()) {
+            return;
+        }
+        String code = ad.attributeCode(paramName);
+        String id = ad.attributeId(paramName);
+        if (code.isBlank() || id.isBlank()) {
+            return;
+        }
+        // «Другой бренд» ничего не конкретизирует — такой фильтр только навредит.
+        if (paramName.endsWith("_brand")) {
+            String label = ad.attribute(paramName).toLowerCase();
+            if (label.contains("другой") || label.contains("прочее")) {
+                return;
+            }
+        }
+        String firstId = id.contains(";") ? id.split(";")[0].trim() : id;
+        if (!firstId.isBlank()) {
+            target.put(code, List.of(firstId));
+        }
     }
 
     private boolean isFresh(CacheEntry entry, int hours) {
         long ttl = Math.max(1, hours) * 3_600_000L;
         return System.currentTimeMillis() - entry.createdAt() < ttl;
+    }
+
+    /**
+     * Совпадение по структурированным параметрам (модель, память, процессор) и бренду.
+     * Если у нашего объявления параметр заполнен, у кандидата он должен совпадать —
+     * без этого «iPhone 12 Pro 256» сравнивался бы со всей линейкой.
+     */
+    static boolean sameIdentity(KufarAd ad, KufarAd candidate) {
+        for (String key : IDENTITY_PARAMS) {
+            String ours = ad.attribute(key);
+            if (ours.isBlank()) {
+                continue;
+            }
+            String theirs = candidate.attribute(key);
+            if (theirs.isBlank() || !ours.equalsIgnoreCase(theirs)) {
+                return false;
+            }
+        }
+        String brandKey = brandKey(ad);
+        if (brandKey != null) {
+            String ours = ad.attribute(brandKey);
+            String theirs = candidate.attribute(brandKey);
+            if (!ours.isBlank() && !theirs.isBlank() && !ours.equalsIgnoreCase(theirs)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Имя параметра бренда зависит от категории: phones_brand, headphone_brand, … */
+    private static String brandKey(KufarAd ad) {
+        for (String key : ad.attributes().keySet()) {
+            if (key.endsWith("_brand")) {
+                return key;
+            }
+        }
+        return null;
+    }
+
+    /** Слова структурированной модели: «iPhone 12 Pro» → [iphone, 12, pro]. */
+    static List<String> modelWords(String model) {
+        List<String> tokens = new ArrayList<>();
+        for (String word : normalize(model)) {
+            if (!word.isEmpty()) {
+                tokens.add(word);
+            }
+        }
+        return tokens;
     }
 
     /** Сравниваем только объявления примерно того же года (±3). */

@@ -46,6 +46,17 @@ class ComparablePriceServiceTest {
         }
     }
 
+    /** Телефон с теми же id и кодами параметров, что отдаёт kufar. */
+    private KufarAd phoneAd(long id, String title, Long priceByn, String model, String memory,
+                            String modelId, String memoryId) {
+        return new KufarAd(id, title, "", priceByn, null, "BYR", 17010, "Мобильные телефоны",
+                "Минск", "Минск", Instant.now(), "https://www.kufar.by/item/" + id,
+                List.of(), "Иван", false,
+                Map.of("phones_model", model, "phablet_phones_memory", memory, "phones_brand", "Apple"),
+                Map.of("phones_model", modelId, "phablet_phones_memory", memoryId, "phones_brand", "12"),
+                Map.of("phones_model", "phm", "phablet_phones_memory", "ppm", "phones_brand", "pb"));
+    }
+
     private KufarAd adWithYear(long id, String title, Long priceByn, String year) {
         return new KufarAd(id, title, "", priceByn, null, "BYR", 2010, "Легковые авто",
                 "Минск", "Минск", Instant.now(), "https://www.kufar.by/item/" + id,
@@ -106,6 +117,27 @@ class ComparablePriceServiceTest {
         service.estimate(ad(11, "Nike Air Force 1", 16000L), 19020, null);
 
         assertThat(api.calls).as("второй раз берём из кэша").isEqualTo(afterFirst);
+    }
+
+    @Test
+    void comparesPhonesByModelAndMemory() {
+        // та же ситуация, что в баге: iPhone 12 Pro Max 256 не должен сравниваться
+        // ни с 128 ГБ, ни с обычным 12 Pro, ни с другими моделями
+        FakeApi api = new FakeApi(List.of(
+                phoneAd(1, "iPhone 12 Pro Max 256", 250000L, "iPhone 12 Pro Max", "256 ГБ", "3750", "25"),
+                phoneAd(2, "Айфон 12 про макс 256 гб", 240000L, "iPhone 12 Pro Max", "256 ГБ", "3750", "25"),
+                phoneAd(3, "iPhone 12 Pro Max 256GB", 260000L, "iPhone 12 Pro Max", "256 ГБ", "3750", "25"),
+                phoneAd(4, "iPhone 12 Pro Max 128", 200000L, "iPhone 12 Pro Max", "128 ГБ", "3750", "24"),
+                phoneAd(5, "iPhone 12 Pro 256", 150000L, "iPhone 12 Pro", "256 ГБ", "3740", "25")));
+
+        Optional<ComparablePriceService.ComparablePrice> price = service(api, 3).estimate(
+                phoneAd(99, "Iphone 12 Pro Max 256", 230000L, "iPhone 12 Pro Max", "256 ГБ", "3750", "25"),
+                17010, null);
+
+        assertThat(price).isPresent();
+        assertThat(price.get().medianByn()).isEqualTo(250000L);
+        // 128 ГБ и обычный 12 Pro отсеяны, кириллический заголовок — учтён
+        assertThat(price.get().sampleSize()).isEqualTo(3);
     }
 
     @Test

@@ -28,8 +28,20 @@ public record KufarAd(
         List<String> images,
         String seller,
         boolean companyAd,
-        Map<String, String> attributes
+        Map<String, String> attributes,
+        Map<String, String> attributeIds,
+        Map<String, String> attributeCodes
 ) {
+
+    /** Удобный конструктор без id/кодов параметров (для тестов и простых случаев). */
+    public KufarAd(long id, String title, String description, Long priceByn, Long priceUsd,
+                   String currency, Integer categoryId, String categoryName, String city,
+                   String region, Instant publishedAt, String url, List<String> images,
+                   String seller, boolean companyAd, Map<String, String> attributes) {
+        this(id, title, description, priceByn, priceUsd, currency, categoryId, categoryName,
+                city, region, publishedAt, url, images, seller, companyAd, attributes,
+                Map.of(), Map.of());
+    }
 
     /**
      * Картинки kufar отдаёт с поддомена, указанного в поле media_storage
@@ -106,6 +118,24 @@ public record KufarAd(
             return "";
         }
         String value = attributes.get(paramName);
+        return value == null ? "" : value;
+    }
+
+    /** id значения параметра (для фильтров API), например модель телефона "3750". */
+    public String attributeId(String paramName) {
+        if (attributeIds == null || paramName == null) {
+            return "";
+        }
+        String value = attributeIds.get(paramName);
+        return value == null ? "" : value;
+    }
+
+    /** Код параметра в API (pu): "phones_model" → "phm". */
+    public String attributeCode(String paramName) {
+        if (attributeCodes == null || paramName == null) {
+            return "";
+        }
+        String value = attributeCodes.get(paramName);
         return value == null ? "" : value;
     }
 
