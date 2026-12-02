@@ -163,13 +163,34 @@ class ComparablePriceServiceTest {
 
     @Test
     void extractsModelTokensFromTitle() {
+        // «1» остаётся частью модели Air Force 1, а «42» (размер) в модель не попадает
         assertThat(ComparablePriceService.modelTokens(
                 "Кроссовки Nike Air Force 1 размер 42 оригинал"))
-                .containsExactly("nike", "air", "force");
+                .containsExactly("nike", "air", "force", "1");
         assertThat(ComparablePriceService.modelTokens("Кроссовки новые"))
                 .isEmpty();
         assertThat(ComparablePriceService.modelTokens("Toyota Corolla 2026"))
                 .containsExactly("toyota", "corolla");
+    }
+
+    @Test
+    void keepsGenerationButDropsStorage() {
+        // «Iphone 12 256gb»: 12 — это модель, 256gb — объём. Раньше запрос был
+        // «iphone 256gb», и медиана считалась по всем айфонам на 256 ГБ (2350 BYN).
+        assertThat(ComparablePriceService.modelTokens(
+                "Iphone 12 256gb", "Мобильные телефоны"))
+                .containsExactly("iphone", "12");
+
+        assertThat(ComparablePriceService.modelTokens(
+                "iPhone 13 Pro Max 256 ГБ", "Мобильные телефоны"))
+                .containsExactly("iphone", "13", "pro", "max");
+
+        assertThat(ComparablePriceService.modelTokens(
+                "Xiaomi Redmi Note 12 8/256", "Мобильные телефоны"))
+                .containsExactly("xiaomi", "redmi", "note", "12");
+
+        assertThat(ComparablePriceService.stripQuantities("Стиральная машина на 4,5 кг"))
+                .doesNotContain("4,5");
     }
 
     @Test

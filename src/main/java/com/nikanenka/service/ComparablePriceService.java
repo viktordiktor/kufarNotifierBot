@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 /**
  * Честное сравнение цены: медиана по ТАКИМ ЖЕ объявлениям, а не по всей выдаче.
@@ -227,11 +228,17 @@ public class ComparablePriceService {
     static List<String> modelTokens(String title, String categoryName) {
         Set<String> categoryWords = new HashSet<>(normalize(categoryName));
         Set<String> result = new LinkedHashSet<>();
-        for (String token : normalize(title)) {
-            if (token.length() < 3) {
-                continue;
-            }
-            if (token.matches("\\d+")) {
+        for (String token : normalize(stripQuantities(title))) {
+            boolean pureNumber = token.matches("\\d+");
+            if (pureNumber) {
+                // Поколение модели — это 1–2 знака и обычно не больше 20
+                // (iPhone 12, Air Force 1, Note 12). Всё, что больше, — это размер
+                // обуви, объём, год или цена: в запрос таким числам нельзя.
+                int value = token.length() > 2 ? Integer.MAX_VALUE : Integer.parseInt(token);
+                if (value < 1 || value > 20) {
+                    continue;
+                }
+            } else if (token.length() < 3) {
                 continue;
             }
             if (STOPWORDS.contains(token) || categoryWords.contains(token)) {
@@ -240,6 +247,24 @@ public class ComparablePriceService {
             result.add(token);
         }
         return new ArrayList<>(result);
+    }
+
+    /** «256gb», «8/256», «1.6», «4,5 кг», «4500 mah» — это характеристики, а не модель. */
+    private static final Pattern MEMORY_PAIR = Pattern.compile("\\d+\\s*/\\s*\\d+");
+    private static final Pattern DECIMAL = Pattern.compile("\\d+[.,]\\d+");
+    // Без \\b: в Java граница слова не считает кириллицу словом, поэтому
+    // «256 ГБ» не совпадало. Проверяем, что после единицы идёт пробел/конец/пунктуация.
+    private static final Pattern CAPACITY = Pattern.compile(
+            "\\d+\\s*(?:gb|tb|гб|тб|mah|мач|мм|см|кг|мл|вт|w|g|г)(?=\\s|$|[,;.)])");
+
+    static String stripQuantities(String title) {
+        if (title == null) {
+            return "";
+        }
+        String prepared = MEMORY_PAIR.matcher(title).replaceAll(" ");
+        prepared = DECIMAL.matcher(prepared).replaceAll(" ");
+        prepared = CAPACITY.matcher(prepared).replaceAll(" ");
+        return prepared;
     }
 
     private static List<String> normalize(String raw) {

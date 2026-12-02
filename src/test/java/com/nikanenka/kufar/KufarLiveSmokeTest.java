@@ -14,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import com.nikanenka.kufar.FilterParams;
 import com.nikanenka.kufar.KufarCatalog;
+import com.nikanenka.service.ComparablePriceService;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -168,6 +169,31 @@ class KufarLiveSmokeTest {
                     shown++;
                 }
             }
+
+            // регрессия бага: «Iphone 12 256gb» за 450 BYN не должен получать медиану 2350
+            report.append(NL).append("== Баг-кейс: Iphone 12 256gb за 450 BYN ==").append(NL);
+            KufarAd bugCase = new KufarAd(999_999_999L, "Iphone 12 256gb", "", 45000L, null, "BYR",
+                    17010, "Мобильные телефоны", "Минск", "Минск", java.time.Instant.now(),
+                    "https://www.kufar.by/item/999999999", List.of(), "", false, Map.of());
+            var bugComparable = comparables.estimate(bugCase, 17010, null);
+            if (bugComparable.isEmpty()) {
+                report.append("метка не ставится (похожих не набралось)").append(NL);
+            } else {
+                report.append("запрос: ").append(bugComparable.get().query())
+                        .append(" | медиана: ").append(KufarAd.formatByn(bugComparable.get().medianByn()))
+                        .append(" BYN по ").append(bugComparable.get().sampleSize()).append(" похожим")
+                        .append(NL);
+            }
+            KufarAd proCase = new KufarAd(999_999_998L, "iPhone 13 Pro 256gb", "", 120000L, null, "BYR",
+                    17010, "Мобильные телефоны", "Минск", "Минск", java.time.Instant.now(),
+                    "https://www.kufar.by/item/999999998", List.of(), "", false, Map.of());
+            var proComparable = comparables.estimate(proCase, 17010, null);
+            report.append("iPhone 13 Pro 256gb → запрос: ")
+                    .append(proComparable.map(ComparablePriceService.ComparablePrice::query).orElse("нет данных"))
+                    .append(proComparable.isPresent()
+                            ? " | медиана " + KufarAd.formatByn(proComparable.get().medianByn()) + " BYN"
+                            : "")
+                    .append(NL);
 
             report.append(NL).append("итого запросов=").append(http.requestCount())
                     .append(" блокировок=").append(http.blockCount())
