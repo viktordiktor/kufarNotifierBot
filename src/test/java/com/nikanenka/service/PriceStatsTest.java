@@ -50,18 +50,20 @@ class PriceStatsTest {
     }
 
     @Test
-    void formatterMarksDealsBelowMarket() {
+    void formatterMarksDealsBelowComparableMarket() {
         AdFormatter formatter = new AdFormatter();
         Subscription subscription = new Subscription();
         subscription.setName("тест");
+        ComparablePriceService.ComparablePrice comparable =
+                new ComparablePriceService.ComparablePrice(100000L, 12, "nike air force");
 
-        String cheap = formatter.caption(ad(1, 80000L), subscription, 100000L);
-        assertThat(cheap).contains("ниже рынка").contains("20%");
+        String cheap = formatter.caption(ad(1, 80000L), subscription, comparable);
+        assertThat(cheap).contains("ниже рынка").contains("20%").contains("по 12 похожим");
 
-        String regular = formatter.caption(ad(2, 98000L), subscription, 100000L);
+        String regular = formatter.caption(ad(2, 98000L), subscription, comparable);
         assertThat(regular).doesNotContain("ниже рынка");
 
-        String unknown = formatter.caption(ad(3, 80000L), subscription, null);
+        String unknown = formatter.caption(ad(3, 80000L), subscription, (ComparablePriceService.ComparablePrice) null);
         assertThat(unknown).doesNotContain("ниже рынка");
     }
 }

@@ -67,6 +67,15 @@ kufar:
       allow-direct: true
       # Как часто проверять живость прокси (секунды).
       health-check-seconds: 900
+  analysis:
+    # Сравнивать цену с «такими же» объявлениями (по модели), а не со всей выдачей.
+    comparable-price-enabled: ${KUFAR_COMPARABLE_PRICE:true}
+    # Минимум похожих объявлений, чтобы медиане можно было верить.
+    comparable-min-samples: 5
+    # Сколько часов держать посчитанную медиану в кэше (по модели).
+    comparable-cache-hours: 6
+    # Сколько слов из названия использовать для поиска похожих.
+    comparable-max-tokens: 3
   storage:
     data-dir: ${KUFAR_DATA_DIR:./data}
     # Сколько дней хранить отметки о просмотренных объявлениях (защита от повторов).

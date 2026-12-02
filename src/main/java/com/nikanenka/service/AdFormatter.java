@@ -22,17 +22,19 @@ public class AdFormatter {
     }
 
     /**
-     * @param marketMedian медиана цен по текущей выдаче (в копейках) — для метки «ниже рынка»
+     * @param comparable медиана по ТАКИМ ЖЕ объявлениям (та же модель), а не по всей выдаче
      */
-    public String caption(KufarAd ad, Subscription subscription, Long marketMedian) {
+    public String caption(KufarAd ad, Subscription subscription,
+                          ComparablePriceService.ComparablePrice comparable) {
         StringBuilder sb = new StringBuilder();
         sb.append("🆕 <b>").append(escape(ad.title())).append("</b>\n\n");
         sb.append("💰 ").append(escape(ad.priceLabel()));
-        if (marketMedian != null && ad.priceByn() != null && ad.priceByn() > 0) {
-            int discount = PriceStats.discountPercent(ad.priceByn(), marketMedian);
+        if (comparable != null && ad.priceByn() != null && ad.priceByn() > 0) {
+            int discount = PriceStats.discountPercent(ad.priceByn(), comparable.medianByn());
             if (discount >= 15) {
                 sb.append("  🔥 <b>на ").append(discount).append("% ниже рынка</b>")
-                        .append(" (медиана ").append(KufarAd.formatByn(marketMedian)).append(" BYN)");
+                        .append(" (медиана ").append(KufarAd.formatByn(comparable.medianByn()))
+                        .append(" BYN по ").append(comparable.sampleSize()).append(" похожим)");
             }
         }
         sb.append('\n');

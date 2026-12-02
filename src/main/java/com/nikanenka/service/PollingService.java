@@ -39,6 +39,7 @@ public class PollingService {
     private final AdFormatter formatter;
     private final TelegramClient telegram;
     private final KufarHttpClient httpClient;
+    private final ComparablePriceService comparablePriceService;
     private final AppProperties properties;
 
     public PollingService(SubscriptionService subscriptionService,
@@ -48,6 +49,7 @@ public class PollingService {
                           AdFormatter formatter,
                           TelegramClient telegram,
                           KufarHttpClient httpClient,
+                          ComparablePriceService comparablePriceService,
                           AppProperties properties) {
         this.subscriptionService = subscriptionService;
         this.seenRepository = seenRepository;
@@ -56,6 +58,7 @@ public class PollingService {
         this.formatter = formatter;
         this.telegram = telegram;
         this.httpClient = httpClient;
+        this.comparablePriceService = comparablePriceService;
         this.properties = properties;
     }
 
@@ -123,8 +126,7 @@ public class PollingService {
         if (matched.isEmpty()) {
             return;
         }
-        // Медиана по текущей выдаче — чтобы в уведомлении отметить «дырку в рынке».
-        Long marketMedian = PriceStats.medianByn(ads, 20);
+
 
         // Свежие идут сверху — отправляем в хронологическом порядке.
         List<KufarAd> ordered = new ArrayList<>(matched);
@@ -135,7 +137,7 @@ public class PollingService {
             if (sent >= MAX_NOTIFICATIONS_PER_CHECK) {
                 break;
             }
-            notifyAd(subscription.getChatId(), subscription, ad, marketMedian);
+            notifyAd(subscription.getChatId(), subscription, ad);
             sent++;
         }
         if (ordered.size() > sent) {
@@ -169,8 +171,12 @@ public class PollingService {
         log.info("Базовая линия подписки {}: {} объявлений", subscription.getId(), ads.size());
     }
 
-    private void notifyAd(long chatId, Subscription subscription, KufarAd ad, Long marketMedian) {
-        String caption = formatter.caption(ad, subscription, marketMedian);
+    private void notifyAd(long chatId, Subscription subscription, KufarAd ad) {
+        // Сравниваем с такими же объявлениями (по модели), а не со всей выдачей.
+        ComparablePriceService.ComparablePrice comparable = comparablePriceService
+                .estimate(ad, subscription.getCategoryId(), subscription.getRegionId())
+                .orElse(null);
+        String caption = formatter.caption(ad, subscription, comparable);
         // Пауза под рукой: увидел объявление и понял, что дальше не нужно.
         com.nikanenka.telegram.InlineKeyboard keyboard = com.nikanenka.telegram.InlineKeyboard.create()
                 .row(com.nikanenka.telegram.InlineKeyboard.Button.callback(

@@ -15,6 +15,7 @@ public class AppProperties {
     private final Poll poll = new Poll();
     private final Antidetect antidetect = new Antidetect();
     private final Storage storage = new Storage();
+    private final Analysis analysis = new Analysis();
 
     public Telegram getTelegram() {
         return telegram;
@@ -30,6 +31,50 @@ public class AppProperties {
 
     public Storage getStorage() {
         return storage;
+    }
+
+    public Analysis getAnalysis() {
+        return analysis;
+    }
+
+    /** Настройки сравнения цен с «такими же» объявлениями. */
+    public static class Analysis {
+        private boolean comparablePriceEnabled = true;
+        private int comparableMinSamples = 5;
+        private int comparableCacheHours = 6;
+        private int comparableMaxTokens = 3;
+
+        public boolean isComparablePriceEnabled() {
+            return comparablePriceEnabled;
+        }
+
+        public void setComparablePriceEnabled(boolean comparablePriceEnabled) {
+            this.comparablePriceEnabled = comparablePriceEnabled;
+        }
+
+        public int getComparableMinSamples() {
+            return comparableMinSamples;
+        }
+
+        public void setComparableMinSamples(int comparableMinSamples) {
+            this.comparableMinSamples = comparableMinSamples;
+        }
+
+        public int getComparableCacheHours() {
+            return comparableCacheHours;
+        }
+
+        public void setComparableCacheHours(int comparableCacheHours) {
+            this.comparableCacheHours = comparableCacheHours;
+        }
+
+        public int getComparableMaxTokens() {
+            return comparableMaxTokens;
+        }
+
+        public void setComparableMaxTokens(int comparableMaxTokens) {
+            this.comparableMaxTokens = comparableMaxTokens;
+        }
     }
 
     public static class Telegram {
